@@ -1,0 +1,143 @@
+import os
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    EmitEvent,
+    IncludeLaunchDescription,
+    RegisterEventHandler,
+    SetEnvironmentVariable,
+)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    pkg_share = get_package_share_directory("dual_arm_orchard")
+    gazebo_ros_share = get_package_share_directory("gazebo_ros")
+
+    urdf_file = os.path.join(pkg_share, "urdf", "dual_arm_robot.urdf")
+    world_file = os.path.join(pkg_share, "worlds", "orchard_3corridors.world")
+    map_file = os.path.join(pkg_share, "config", "orchard_map.yaml")
+    rviz_file = os.path.join(pkg_share, "config", "dual_arm_orchard.rviz")
+    default_results = os.path.join(pkg_share, "results")
+
+    with open(urdf_file, "r", encoding="utf-8") as f:
+        robot_desc = f.read()
+
+    gui_arg = DeclareLaunchArgument("gui", default_value="true")
+    rviz_arg = DeclareLaunchArgument("rviz", default_value="false")
+    auto_exit_arg = DeclareLaunchArgument("auto_exit", default_value="false")
+    results_arg = DeclareLaunchArgument("results_dir", default_value=default_results)
+
+    # Allow Gazebo 11 to resolve model://dual_arm_orchard/meshes/...
+    share_parent = os.path.dirname(pkg_share)
+    existing_model_path = os.environ.get("GAZEBO_MODEL_PATH", "")
+    new_model_path = f"{share_parent}:{existing_model_path}" if existing_model_path else share_parent
+    set_gazebo_model_path = SetEnvironmentVariable(
+        name="GAZEBO_MODEL_PATH",
+        value=new_model_path,
+    )
+    disable_online_model_db = SetEnvironmentVariable(
+        name="GAZEBO_MODEL_DATABASE_URI",
+        value="",
+    )
+    disable_openal = SetEnvironmentVariable(
+        name="ALSOFT_DRIVERS",
+        value="null",
+    )
+
+    gazebo = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(gazebo_ros_share, "launch", "gazebo.launch.py")
+        ),
+        launch_arguments={
+            "world": world_file,
+            "gui": LaunchConfiguration("gui"),
+        }.items(),
+    )
+
+    robot_state_publisher = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        parameters=[{"robot_description": robot_desc, "use_sim_time": True}],
+        output="screen",
+    )
+
+    spawn_entity = Node(
+        package="gazebo_ros",
+        executable="spawn_entity.py",
+        arguments=[
+            "-entity", "dual_arm_orchard_robot",
+            "-topic", "robot_description",
+            "-x", "1.75",
+            "-y", "2.40",
+            "-z", "0.02",
+            "-timeout", "60",
+        ],
+        output="screen",
+    )
+
+    astar_nav = Node(
+        package="dual_arm_orchard",
+        executable="astar_nav.py",
+        parameters=[{"map_file": map_file, "use_sim_time": True}],
+        output="screen",
+    )
+
+    dual_arm_ik = Node(
+        package="dual_arm_orchard",
+        executable="dual_arm_ik.py",
+        parameters=[{"map_file": map_file, "use_sim_time": True}],
+        output="screen",
+    )
+
+    fsm_logger = Node(
+        package="dual_arm_orchard",
+        executable="fsm_logger.py",
+        parameters=[{
+            "map_file": map_file,
+            "results_dir": LaunchConfiguration("results_dir"),
+            "auto_exit": LaunchConfiguration("auto_exit"),
+            "use_sim_time": True,
+        }],
+        output="screen",
+    )
+
+    rviz2 = Node(
+        package="rviz2",
+        executable="rviz2",
+        arguments=["-d", rviz_file],
+        condition=IfCondition(LaunchConfiguration("rviz")),
+        output="screen",
+    )
+
+    shutdown_on_finish = RegisterEventHandler(
+        OnProcessExit(
+            target_action=fsm_logger,
+            on_exit=[EmitEvent(event=Shutdown(reason="Mission finished"))],
+        ),
+        condition=IfCondition(LaunchConfiguration("auto_exit")),
+    )
+
+    return LaunchDescription([
+        set_gazebo_model_path,
+        disable_online_model_db,
+        disable_openal,
+        gui_arg,
+        rviz_arg,
+        auto_exit_arg,
+        results_arg,
+        gazebo,
+        robot_state_publisher,
+        spawn_entity,
+        astar_nav,
+        dual_arm_ik,
+        fsm_logger,
+        rviz2,
+        shutdown_on_finish,
+    ])

@@ -17,3 +17,9 @@ __pycache__/
 env/
 venv/
 
+# ROS 2 colcon workspace build artifacts
+Tubes Robot/ros2_ws/build/
+Tubes Robot/ros2_ws/install/
+Tubes Robot/ros2_ws/log/
+
+

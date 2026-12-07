@@ -1,0 +1,22 @@
+{
+  "total_trees": 12,
+  "total_mission_time_s": 145.09,
+  "avg_operation_time_per_tree_s": 11.678,
+  "global_capacitated_astar_m": 83.328,
+  "raw_grid_astar_m": 83.328,
+  "local_fixed_astar_m": 91.838,
+  "naive_fixed_sweep_m": 130.36,
+  "savings_vs_naive_pct": 36.08,
+  "savings_vs_local_pct": 9.27,
+  "avg_astar_leg_compute_ms": 0.249,
+  "max_astar_leg_compute_ms": 1.044,
+  "optimizer_dp_compute_ms": 38.263,
+  "projected_100m_orchard_distance_m": 520.8,
+  "projected_100m_orchard_time_min": 15.11,
+  "avg_nozzle_error_cm": 1.177,
+  "max_nozzle_error_cm": 2.175,
+  "min_trunk_dry_clearance_m": 0.348,
+  "total_water_delivered_l": 152.97,
+  "max_dose_error_pct": 1.25,
+  "refill_trips_completed": 2
+}

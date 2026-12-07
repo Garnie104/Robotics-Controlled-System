@@ -1,0 +1,259 @@
+<?xml version="1.0" ?>
+<sdf version="1.6">
+  <world name="orchard_3corridors">
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.85 0.85 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <gui fullscreen="0">
+      <camera name="user_camera">
+        <pose>9.0 -4.8 14.5 0 0.88 1.57</pose>
+        <view_controller>orbit</view_controller>
+      </camera>
+    </gui>
+
+    <physics type="ode">
+      <real_time_update_rate>1000</real_time_update_rate>
+      <max_step_size>0.002</max_step_size>
+    </physics>
+
+    <!-- Orchard Ground -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>45 45</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>45 45</size></plane></geometry>
+          <material><script><uri>file://media/materials/scripts/gazebo.material</uri><name>Gazebo/Grass</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Dedicated 1.26 m Wide Compacted-Earth Roads, Curbs & Yellow Centerline Guides -->
+    <model name="corridor_roads">
+      <static>true</static>
+      <link name="roads">
+        <!-- Main 3 Corridor Roads & 2 Headlands -->
+        <visual name="corr1_road"><pose>9.0 2.40 0.004 0 0 0</pose><geometry><box><size>15.76 1.26 0.008</size></box></geometry><material><ambient>0.46 0.40 0.32 1</ambient><diffuse>0.46 0.40 0.32 1</diffuse></material></visual>
+        <visual name="corr2_road"><pose>9.0 6.80 0.004 0 0 0</pose><geometry><box><size>15.76 1.26 0.008</size></box></geometry><material><ambient>0.46 0.40 0.32 1</ambient><diffuse>0.46 0.40 0.32 1</diffuse></material></visual>
+        <visual name="corr3_road"><pose>9.0 11.20 0.004 0 0 0</pose><geometry><box><size>15.76 1.26 0.008</size></box></geometry><material><ambient>0.46 0.40 0.32 1</ambient><diffuse>0.46 0.40 0.32 1</diffuse></material></visual>
+        <visual name="west_headland"><pose>1.75 6.80 0.004 0 0 0</pose><geometry><box><size>1.26 10.06 0.008</size></box></geometry><material><ambient>0.46 0.40 0.32 1</ambient><diffuse>0.46 0.40 0.32 1</diffuse></material></visual>
+        <visual name="east_headland"><pose>16.25 6.80 0.004 0 0 0</pose><geometry><box><size>1.26 10.06 0.008</size></box></geometry><material><ambient>0.46 0.40 0.32 1</ambient><diffuse>0.46 0.40 0.32 1</diffuse></material></visual>
+
+        <!-- Yellow Straight Road Centerline Stripes (visual guide for robot path center) -->
+        <visual name="center_c1"><pose>9.0 2.40 0.009 0 0 0</pose><geometry><box><size>14.55 0.05 0.004</size></box></geometry><material><ambient>0.96 0.86 0.16 1</ambient><diffuse>0.96 0.86 0.16 1</diffuse></material></visual>
+        <visual name="center_c2"><pose>9.0 6.80 0.009 0 0 0</pose><geometry><box><size>14.55 0.05 0.004</size></box></geometry><material><ambient>0.96 0.86 0.16 1</ambient><diffuse>0.96 0.86 0.16 1</diffuse></material></visual>
+        <visual name="center_c3"><pose>9.0 11.20 0.009 0 0 0</pose><geometry><box><size>14.55 0.05 0.004</size></box></geometry><material><ambient>0.96 0.86 0.16 1</ambient><diffuse>0.96 0.86 0.16 1</diffuse></material></visual>
+        <visual name="center_west"><pose>1.75 6.80 0.009 0 0 0</pose><geometry><box><size>0.05 8.85 0.004</size></box></geometry><material><ambient>0.96 0.86 0.16 1</ambient><diffuse>0.96 0.86 0.16 1</diffuse></material></visual>
+        <visual name="center_east"><pose>16.25 6.80 0.009 0 0 0</pose><geometry><box><size>0.05 8.85 0.004</size></box></geometry><material><ambient>0.96 0.86 0.16 1</ambient><diffuse>0.96 0.86 0.16 1</diffuse></material></visual>
+
+        <!-- White Cross-Ticks at the 9 Stopping Stations -->
+        <visual name="stop_tick_1"><pose>4.75 2.40 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_2"><pose>8.75 2.40 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_3"><pose>12.75 2.40 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_4"><pose>4.75 6.80 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_5"><pose>8.75 6.80 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_6"><pose>12.75 6.80 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_7"><pose>4.75 11.20 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_8"><pose>8.75 11.20 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <visual name="stop_tick_9"><pose>12.75 11.20 0.0095 0 0 0</pose><geometry><box><size>0.06 0.42 0.004</size></box></geometry><material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+
+        <!-- Visual-only concrete road curbs marking planting bed boundaries -->
+        <visual name="curb_c1_s"><pose>9.0 1.75 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+        <visual name="curb_c1_n"><pose>9.0 3.05 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+        <visual name="curb_c2_s"><pose>9.0 6.15 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+        <visual name="curb_c2_n"><pose>9.0 7.45 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+        <visual name="curb_c3_s"><pose>9.0 10.55 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+        <visual name="curb_c3_n"><pose>9.0 11.85 0.012 0 0 0</pose><geometry><box><size>13.0 0.06 0.025</size></box></geometry><material><ambient>0.72 0.72 0.70 1</ambient><diffuse>0.72 0.72 0.70 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- Refill Station Silo at (1.75, 4.60) -->
+    <model name="refill_station">
+      <static>true</static>
+      <pose>1.75 4.60 0 0 0 0</pose>
+      <link name="link">
+        <visual name="silo_vis">
+          <geometry><mesh><uri>model://dual_arm_orchard/meshes/refill_silo.stl</uri></mesh></geometry>
+          <material><ambient>0.12 0.55 0.92 1</ambient><diffuse>0.12 0.55 0.92 1</diffuse></material>
+        </visual>
+        <visual name="label">
+          <pose>-0.85 0 2.10 0.55 0 0</pose>
+          <geometry><box><size>0.90 0.44 0.015</size></box></geometry>
+          <material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_REFILL</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Static Obstacles (Drainage Trenches & Road Blocks) -->
+    <model name="obs_east_trench">
+      <static>true</static>
+      <pose>16.25 4.60 0 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><pose>0 0 0.18 0 0 0</pose><geometry><box><size>1.5 0.85 0.36</size></box></geometry></collision>
+        <visual name="vis"><geometry><mesh><uri>model://dual_arm_orchard/meshes/trench_barrier.stl</uri><scale>1.5 0.85 0.36</scale></mesh></geometry><material><ambient>0.78 0.26 0.12 1</ambient><diffuse>0.78 0.26 0.12 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="obs_west_trench">
+      <static>true</static>
+      <pose>1.75 9.00 0 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><pose>0 0 0.18 0 0 0</pose><geometry><box><size>1.5 0.85 0.36</size></box></geometry></collision>
+        <visual name="vis"><geometry><mesh><uri>model://dual_arm_orchard/meshes/trench_barrier.stl</uri><scale>1.5 0.85 0.36</scale></mesh></geometry><material><ambient>0.78 0.26 0.12 1</ambient><diffuse>0.78 0.26 0.12 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="obs_corr1_block">
+      <static>true</static>
+      <pose>10.75 2.90 0 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><pose>0 0 0.18 0 0 0</pose><geometry><box><size>0.8 0.30 0.36</size></box></geometry></collision>
+        <visual name="vis"><geometry><mesh><uri>model://dual_arm_orchard/meshes/trench_barrier.stl</uri><scale>0.8 0.30 0.36</scale></mesh></geometry><material><ambient>0.82 0.32 0.12 1</ambient><diffuse>0.82 0.32 0.12 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="obs_corr3_block">
+      <static>true</static>
+      <pose>6.75 10.70 0 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><pose>0 0 0.18 0 0 0</pose><geometry><box><size>0.8 0.30 0.36</size></box></geometry></collision>
+        <visual name="vis"><geometry><mesh><uri>model://dual_arm_orchard/meshes/trench_barrier.stl</uri><scale>0.8 0.30 0.36</scale></mesh></geometry><material><ambient>0.82 0.32 0.12 1</ambient><diffuse>0.82 0.32 0.12 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- ================= 12 HIGH-DETAIL CITRUS TREES WITH COORDINATE SIGNBOARDS ================= -->
+    <!-- T01 (4.75, 0.95) H=0.80 -->
+    <model name="tree_T01"><static>true</static><pose>4.75 0.95 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.26 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.52</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 0.4</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.520</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.565 0 0 0.4</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>0.980 0.980 0.666</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.565 0 0 0.4</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>0.980 0.980 0.666</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.14 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T01</name></script></material></visual>
+    </link></model>
+
+    <!-- T02 (4.75, 3.85) H=1.00 -->
+    <model name="tree_T02"><static>true</static><pose>4.75 3.85 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.32 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.65</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 1.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.650</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.693 0 0 1.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.280 1.280 0.870</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.693 0 0 1.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.280 1.280 0.870</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.34 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T02</name></script></material></visual>
+    </link></model>
+
+    <!-- T03 (8.75, 0.95) H=1.20 -->
+    <model name="tree_T03"><static>true</static><pose>8.75 0.95 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.39 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.78</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 2.1</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.780</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.830 0 0 2.1</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.540 1.540 1.047</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.830 0 0 2.1</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.540 1.540 1.047</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.54 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T03</name></script></material></visual>
+    </link></model>
+
+    <!-- T04 (12.75, 3.85) H=1.00 -->
+    <model name="tree_T04"><static>true</static><pose>12.75 3.85 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.32 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.65</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 0.8</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.650</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.683 0 0 0.8</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.320 1.320 0.898</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.683 0 0 0.8</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.320 1.320 0.898</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.34 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T04</name></script></material></visual>
+    </link></model>
+
+    <!-- T05 (4.75, 5.35) H=0.80 -->
+    <model name="tree_T05"><static>true</static><pose>4.75 5.35 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.26 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.52</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 2.5</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.520</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.546 0 0 2.5</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.060 1.060 0.721</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.546 0 0 2.5</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.060 1.060 0.721</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.14 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T05</name></script></material></visual>
+    </link></model>
+
+    <!-- T06 (8.75, 8.25) H=1.00 -->
+    <model name="tree_T06"><static>true</static><pose>8.75 8.25 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.32 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.65</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 0.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.650</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.698 0 0 0.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.260 1.260 0.857</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.698 0 0 0.2</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.260 1.260 0.857</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.34 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T06</name></script></material></visual>
+    </link></model>
+
+    <!-- T07 (12.75, 5.35) H=0.80 -->
+    <model name="tree_T07"><static>true</static><pose>12.75 5.35 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.26 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.52</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 1.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.520</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.550 0 0 1.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.040 1.040 0.707</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.550 0 0 1.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.040 1.040 0.707</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.14 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T07</name></script></material></visual>
+    </link></model>
+
+    <!-- T08 (12.75, 8.25) H=1.20 -->
+    <model name="tree_T08"><static>true</static><pose>12.75 8.25 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.39 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.78</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 2.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.780</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.821 0 0 2.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.580 1.580 1.074</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.821 0 0 2.7</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.580 1.580 1.074</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.54 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T08</name></script></material></visual>
+    </link></model>
+
+    <!-- T09 (4.75, 9.75) H=1.20 -->
+    <model name="tree_T09"><static>true</static><pose>4.75 9.75 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.39 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.78</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 2.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.780</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.816 0 0 2.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.600 1.600 1.088</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.816 0 0 2.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.600 1.600 1.088</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.54 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T09</name></script></material></visual>
+    </link></model>
+
+    <!-- T10 (8.75, 12.65) H=0.80 -->
+    <model name="tree_T10"><static>true</static><pose>8.75 12.65 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.26 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.52</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 0.6</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.520</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.541 0 0 0.6</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.080 1.080 0.734</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.541 0 0 0.6</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.080 1.080 0.734</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.14 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T10</name></script></material></visual>
+    </link></model>
+
+    <!-- T11 (12.75, 9.75) H=1.20 -->
+    <model name="tree_T11"><static>true</static><pose>12.75 9.75 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.39 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.78</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 1.0</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.780</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.835 0 0 1.0</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.520 1.520 1.034</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.835 0 0 1.0</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.520 1.520 1.034</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.54 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T11</name></script></material></visual>
+    </link></model>
+
+    <!-- T12 (12.75, 12.65) H=1.00 -->
+    <model name="tree_T12"><static>true</static><pose>12.75 12.65 0 0 0 0</pose><link name="l">
+      <collision name="c"><pose>0 0 0.32 0 0 0</pose><geometry><cylinder><radius>0.08</radius><length>0.65</length></cylinder></geometry></collision>
+      <visual name="soil"><pose>0 0 0.005 0 0 0</pose><geometry><cylinder><radius>0.26</radius><length>0.01</length></cylinder></geometry><material><ambient>0.28 0.19 0.11 1</ambient><diffuse>0.28 0.19 0.11 1</diffuse></material></visual>
+      <visual name="trunk"><pose>0 0 0 0 0 1.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 0.650</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>
+      <visual name="canopy"><pose>0 0 0.678 0 0 1.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>1.340 1.340 0.911</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>
+      <visual name="fruits"><pose>0 0 0.678 0 0 1.9</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>1.340 1.340 0.911</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>
+      <visual name="label"><pose>0 0 1.34 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_T12</name></script></material></visual>
+    </link></model>
+
+  </world>
+</sdf>

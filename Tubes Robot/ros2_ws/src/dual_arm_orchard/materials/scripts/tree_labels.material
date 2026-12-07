@@ -1,0 +1,194 @@
+material DualArmOrchard/Label_T01
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T01.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T02
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T02.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T03
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T03.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T04
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T04.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T05
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T05.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T06
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T06.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T07
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T07.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T08
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T08.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T09
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T09.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T10
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T10.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T11
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T11.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T12
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T12.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_REFILL
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_REFILL.png
+      }
+    }
+  }
+}

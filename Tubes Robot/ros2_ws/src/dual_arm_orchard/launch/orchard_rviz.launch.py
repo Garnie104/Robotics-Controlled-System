@@ -1,0 +1,92 @@
+import os
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, EmitEvent, RegisterEventHandler
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    pkg_share = get_package_share_directory("dual_arm_orchard")
+    urdf_file = os.path.join(pkg_share, "urdf", "dual_arm_robot.urdf")
+    map_file = os.path.join(pkg_share, "config", "orchard_map.yaml")
+    rviz_file = os.path.join(pkg_share, "config", "dual_arm_orchard.rviz")
+    default_results = os.path.join(pkg_share, "results")
+
+    with open(urdf_file, "r", encoding="utf-8") as f:
+        robot_desc = f.read()
+
+    gui_arg = DeclareLaunchArgument("gui", default_value="true")
+    auto_exit_arg = DeclareLaunchArgument("auto_exit", default_value="false")
+    results_arg = DeclareLaunchArgument("results_dir", default_value=default_results)
+
+    robot_state_publisher = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        parameters=[{"robot_description": robot_desc}],
+        output="screen",
+    )
+
+    sim_bridge = Node(
+        package="dual_arm_orchard",
+        executable="sim_kinematic_bridge.py",
+        parameters=[{"map_file": map_file}],
+        output="screen",
+    )
+
+    astar_nav = Node(
+        package="dual_arm_orchard",
+        executable="astar_nav.py",
+        parameters=[{"map_file": map_file}],
+        output="screen",
+    )
+
+    dual_arm_ik = Node(
+        package="dual_arm_orchard",
+        executable="dual_arm_ik.py",
+        parameters=[{"map_file": map_file}],
+        output="screen",
+    )
+
+    fsm_logger = Node(
+        package="dual_arm_orchard",
+        executable="fsm_logger.py",
+        parameters=[{
+            "map_file": map_file,
+            "results_dir": LaunchConfiguration("results_dir"),
+            "auto_exit": LaunchConfiguration("auto_exit"),
+        }],
+        output="screen",
+    )
+
+    rviz2 = Node(
+        package="rviz2",
+        executable="rviz2",
+        arguments=["-d", rviz_file],
+        condition=IfCondition(LaunchConfiguration("gui")),
+        output="screen",
+    )
+
+    shutdown_on_finish = RegisterEventHandler(
+        OnProcessExit(
+            target_action=fsm_logger,
+            on_exit=[EmitEvent(event=Shutdown(reason="Mission finished"))],
+        ),
+        condition=IfCondition(LaunchConfiguration("auto_exit")),
+    )
+
+    return LaunchDescription([
+        gui_arg,
+        auto_exit_arg,
+        results_arg,
+        robot_state_publisher,
+        sim_bridge,
+        astar_nav,
+        dual_arm_ik,
+        fsm_logger,
+        rviz2,
+        shutdown_on_finish,
+    ])

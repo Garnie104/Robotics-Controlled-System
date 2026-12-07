@@ -10,9 +10,12 @@ Repositori ini berisi seluruh materi perkuliahan, penugasan, telaah literatur il
 Robotic & Controlled System/
 ├── Assesment 1/              # Telaah paper dan FGD Perakitan Robotik (Robotic Assembly)
 ├── Assesment 2/              # Telaah komprehensif strategi kontrol manipulator robot
-├── Dokumen Capstone Design/  # Dokumen CD-1 & CD-2: Studi kasus irigasi kebun jeruk limau Ciberes, Subang
-├── Materi/                   # Bahan ajar kuliah (Lecture 1a s/d Lecture 9, 15 file format .ppsx)
-├── Tubes Robot/              # Tugas Besar: Dual-Arm Mobile Robot (Navigasi A* & IK 2-DoF) untuk Penyiraman Presisi
+├── Dokumen Capstone Design/  # Dokumen CD-1 & CD-2 pendukung awal
+├── Dokumentasi_Proyek/       # Panduan ROS 2, ringkasan handoff & spesifikasi perhitungan matematis
+├── Materi/                   # Bahan ajar kuliah (Lecture 1a s/d Lecture 9 + transkrip Minggu 10)
+├── Referensi/                # Kumpulan PDF jurnal acuan paper akhir
+├── Tubes Robot/              # Tugas Besar: Dual-Arm Mobile Robot (ROS 2 Humble + Gazebo 3D)
+│   └── ros2_ws/src/dual_arm_orchard/  # Paket simulasi ROS 2 (URDF, STL, world, nodes, results)
 └── README.md
 ```
 
@@ -48,10 +51,33 @@ Robotic & Controlled System/
   * Lecture 8: *Multi Robot System & Swarm Robotics*
   * Lecture 9: *Start a Robotic Project / ROS*
 
-### 5. `Tubes Robot`
+### 5. `Tubes Robot` & `Dokumentasi_Proyek`
 * **Topik Resmi:** *Shortest Path Implementation on Robotic*
-* **Judul Proyek:** Perancangan dan Simulasi Dual-Arm Mobile Robot untuk Navigasi Jalur Terpendek dan Penyiraman Presisi pada Perkebunan Jeruk Limau
-* **Integrasi:** Menyelaraskan implementasi algoritma *Shortest Path* (A*) pada *Differential Drive Mobile Base* dan kinematika balik (*Inverse Kinematics*) *Dual-Arm* 2-DoF dengan studi kasus kebun jeruk limau Ciberes, Subang pada `Dokumen Capstone Design`.
+* **Judul Proyek:** Perancangan dan Simulasi 3D *Dual-Arm Mobile Robot* Berbasis ROS untuk Navigasi Jalur Terpendek A* dan Penyiraman Presisi pada Perkebunan Jeruk Limau
 * **Dokumen:**
+  * [Laporan_Akhir_Paper_Tubes.md](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.md) ([.docx](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.docx) | [.pdf](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.pdf))
   * [Laporan_Tahap_1_Perencanaan_Sistem.docx](Tubes%20Robot/Laporan_Tahap_1_Perencanaan_Sistem.docx) ([.pdf](Tubes%20Robot/Laporan_Tahap_1_Perencanaan_Sistem.pdf) | [.md](Tubes%20Robot/Laporan_Tahap_1_Perencanaan_Sistem.md))
+  * [SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md](Dokumentasi_Proyek/SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md) — Spesifikasi fisik, rumus kebutuhan air per pohon, IK 2-DoF, dan hasil uji Gazebo 3D
+  * [PANDUAN_IMPLEMENTASI_SIMULASI_ROS.md](Dokumentasi_Proyek/PANDUAN_IMPLEMENTASI_SIMULASI_ROS.md) & [RINGKASAN_TRANSISI_DAN_HANDOFF.md](Dokumentasi_Proyek/RINGKASAN_TRANSISI_DAN_HANDOFF.md)
   * [Resume_Diskusi_Tubes_Robotika.docx](Tubes%20Robot/Resume_Diskusi_Tubes_Robotika.docx) ([.pdf](Tubes%20Robot/Resume_Diskusi_Tubes_Robotika.pdf))
+
+#### Simulasi 3D ROS 2 Humble (`Tubes Robot/ros2_ws/src/dual_arm_orchard/`)
+* **Environment:** Ubuntu 22.04 LTS (Native / WSL2), **ROS 2 Humble**, Gazebo 11, RViz2, Python 3 (`rclpy`, `numpy`, `matplotlib`, `pyyaml`).
+* **Fitur Utama:**
+  * **Model 3D Detail (`meshes/`, `materials/`, `urdf/`, `worlds/`):** 11 mesh STL prosedural (UGV *differential drive*, tangki 60 L `tank_link`, lengan 2-DoF, nozzle *flat-fan* $60^\circ$, 12 pohon jeruk limau, *refill silo*, halangan statis), papan koordinat di tiap pohon (`T01`–`T12` + `REFILL`), serta jalur khusus $1{,}26\text{ m}$ dengan garis tengah kuning.
+  * **Dosis Air Agronomis & Katup *Closed-Loop* 20 Hz (`scripts/orchard_core.py`, `fsm_logger.py`):** Perhitungan kebutuhan air per pohon berbasis keseimbangan air tanah zona akar ($10{,}165\text{--}14{,}917\text{ L}$).
+  * **IK 2-DoF *Elbow-Up* (`scripts/dual_arm_ik.py`):** Penempatan nozzle di bawah tajuk langsung ke pita akar ($L_1=L_2=0{,}45\text{ m}$).
+  * **Global Capacitated A\* & *Zero-Spin Road-Following* (`scripts/astar_nav.py`):** Optimasi urutan kunjungan 9 titik henti + 2 kali *refill* pada grid $C$-space $0{,}25\text{ m}$.
+* **Hasil Uji Terverifikasi di Gazebo 3D (`results/`):**
+  * Total lintasan **`83,333 m`** (hemat **`36,07%`** vs *Naive Fixed Sweep* `130,36 m` dan **`9,26%`** vs *Local Fixed A\** `91,838 m`), waktu hitung A\* maks **`1,504 ms`** (`< 50 ms`).
+  * Galat posisi nozzle maks **`2,493 cm`** (`≤ 3,0 cm`), jarak kering ke batang min **`34,8 cm`**, galat dosis maks **`1,31%`** (`±5%`), laju kerja rata-rata **`11,69 s/pohon`** (`≤ 24 s/pohon`).
+* **Cara Menjalankan (Ubuntu 22.04 / WSL2):**
+  ```bash
+  cd "Tubes Robot/ros2_ws"
+  colcon build
+  source install/setup.bash
+  # Mode Gazebo 3D penuh:
+  ros2 launch dual_arm_orchard orchard_gazebo.launch.py results_dir:="$(pwd)/src/dual_arm_orchard/results"
+  # Atau mode RViz2 ringan:
+  ros2 launch dual_arm_orchard orchard_rviz.launch.py results_dir:="$(pwd)/src/dual_arm_orchard/results"
+  ```

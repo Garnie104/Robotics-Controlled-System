@@ -1,0 +1,319 @@
+<?xml version="1.0"?>
+<robot name="dual_arm_orchard_robot">
+
+  <!-- Materials -->
+  <material name="chassis_slate"><color rgba="0.22 0.25 0.29 1.0"/></material>
+  <material name="tank_blue"><color rgba="0.12 0.52 0.86 1.0"/></material>
+  <material name="tire_rubber"><color rgba="0.12 0.12 0.13 1.0"/></material>
+  <material name="arm_amber"><color rgba="0.92 0.44 0.08 1.0"/></material>
+  <material name="arm_alloy"><color rgba="0.72 0.76 0.80 1.0"/></material>
+  <material name="nozzle_brass"><color rgba="0.82 0.68 0.22 1.0"/></material>
+
+  <!-- Base Footprint on ground -->
+  <link name="base_footprint"/>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 0.11" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Mobile Base Chassis + 60 L Agricultural Tank -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.02 0 0.10" rpy="0 0 0"/>
+      <mass value="22.0"/>
+      <inertia ixx="0.45" ixy="0.0" ixz="0.0" iyy="0.72" iyz="0.0" izz="0.92"/>
+    </inertial>
+
+    <!-- High-detail agricultural UGV chassis STL -->
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/chassis_body.stl"/></geometry>
+      <material name="chassis_slate"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.05" rpy="0 0 0"/>
+      <geometry><box size="0.70 0.44 0.12"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Separate 60 L Water Tank Link so Gazebo applies bright blue material cleanly -->
+  <joint name="tank_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="tank_link"/>
+    <origin xyz="-0.10 0 0.27" rpy="0 0 0"/>
+  </joint>
+
+  <link name="tank_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/ribbed_tank.stl"/></geometry>
+      <material name="tank_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.48 0.36 0.32"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Left Drive Wheel (R = 0.11 m, W = 0.065 m, track = 0.54 m) -->
+  <link name="left_wheel">
+    <inertial>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <mass value="1.8"/>
+      <inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.011"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/lugged_wheel.stl"/></geometry>
+      <material name="tire_rubber"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.11" length="0.06"/></geometry>
+    </collision>
+  </link>
+
+  <joint name="left_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="left_wheel"/>
+    <origin xyz="0 0.27 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <!-- Right Drive Wheel -->
+  <link name="right_wheel">
+    <inertial>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <mass value="1.8"/>
+      <inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.011"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/lugged_wheel.stl"/></geometry>
+      <material name="tire_rubber"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.11" length="0.06"/></geometry>
+    </collision>
+  </link>
+
+  <joint name="right_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="right_wheel"/>
+    <origin xyz="0 -0.27 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <!-- Front and Rear Low-Friction Support Casters -->
+  <link name="front_caster">
+    <inertial>
+      <mass value="0.35"/>
+      <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0004"/>
+    </inertial>
+    <visual>
+      <geometry><sphere radius="0.055"/></geometry>
+      <material name="arm_alloy"/>
+    </visual>
+    <collision>
+      <geometry><sphere radius="0.055"/></geometry>
+    </collision>
+  </link>
+
+  <joint name="front_caster_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="front_caster"/>
+    <origin xyz="0.28 0 -0.055" rpy="0 0 0"/>
+  </joint>
+
+  <link name="rear_caster">
+    <inertial>
+      <mass value="0.35"/>
+      <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0004"/>
+    </inertial>
+    <visual>
+      <geometry><sphere radius="0.055"/></geometry>
+      <material name="arm_alloy"/>
+    </visual>
+    <collision>
+      <geometry><sphere radius="0.055"/></geometry>
+    </collision>
+  </link>
+
+  <joint name="rear_caster_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rear_caster"/>
+    <origin xyz="-0.28 0 -0.055" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ================= LEFT 2-DoF PLANAR ARM (L1 = 0.45 m, L2 = 0.45 m) ================= -->
+  <joint name="left_shoulder_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="left_upper_arm"/>
+    <origin xyz="0 0.25 0.45" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-2.0" upper="2.5" effort="15.0" velocity="2.5"/>
+    <dynamics damping="0.5" friction="0.1"/>
+  </joint>
+
+  <link name="left_upper_arm">
+    <inertial>
+      <origin xyz="0 0.225 0" rpy="0 0 0"/>
+      <mass value="0.12"/>
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.002"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/arm_link.stl"/></geometry>
+      <material name="arm_amber"/>
+    </visual>
+  </link>
+
+  <joint name="left_elbow_joint" type="revolute">
+    <parent link="left_upper_arm"/>
+    <child link="left_forearm"/>
+    <origin xyz="0 0.45 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-2.8" upper="2.8" effort="15.0" velocity="3.0"/>
+    <dynamics damping="0.5" friction="0.1"/>
+  </joint>
+
+  <link name="left_forearm">
+    <inertial>
+      <origin xyz="0 0.225 0" rpy="0 0 0"/>
+      <mass value="0.08"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.00015" iyz="0" izz="0.0015"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/arm_link.stl"/></geometry>
+      <material name="arm_alloy"/>
+    </visual>
+  </link>
+
+  <joint name="left_nozzle_joint" type="fixed">
+    <parent link="left_forearm"/>
+    <child link="left_nozzle_link"/>
+    <origin xyz="0 0.45 0" rpy="0 0 0"/>
+  </joint>
+
+  <link name="left_nozzle_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/spray_nozzle.stl"/></geometry>
+      <material name="nozzle_brass"/>
+    </visual>
+  </link>
+
+  <!-- ================= RIGHT 2-DoF PLANAR ARM (L1 = 0.45 m, L2 = 0.45 m) ================= -->
+  <joint name="right_shoulder_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="right_upper_arm"/>
+    <origin xyz="0 -0.25 0.45" rpy="0 0 3.14159265"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-2.0" upper="2.5" effort="15.0" velocity="2.5"/>
+    <dynamics damping="0.5" friction="0.1"/>
+  </joint>
+
+  <link name="right_upper_arm">
+    <inertial>
+      <origin xyz="0 0.225 0" rpy="0 0 0"/>
+      <mass value="0.12"/>
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.002"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/arm_link.stl"/></geometry>
+      <material name="arm_amber"/>
+    </visual>
+  </link>
+
+  <joint name="right_elbow_joint" type="revolute">
+    <parent link="right_upper_arm"/>
+    <child link="right_forearm"/>
+    <origin xyz="0 0.45 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-2.8" upper="2.8" effort="15.0" velocity="3.0"/>
+    <dynamics damping="0.5" friction="0.1"/>
+  </joint>
+
+  <link name="right_forearm">
+    <inertial>
+      <origin xyz="0 0.225 0" rpy="0 0 0"/>
+      <mass value="0.08"/>
+      <inertia ixx="0.0015" ixy="0" ixz="0" iyy="0.00015" iyz="0" izz="0.0015"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/arm_link.stl"/></geometry>
+      <material name="arm_alloy"/>
+    </visual>
+  </link>
+
+  <joint name="right_nozzle_joint" type="fixed">
+    <parent link="right_forearm"/>
+    <child link="right_nozzle_link"/>
+    <origin xyz="0 0.45 0" rpy="0 0 0"/>
+  </joint>
+
+  <link name="right_nozzle_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="package://dual_arm_orchard/meshes/spray_nozzle.stl"/></geometry>
+      <material name="nozzle_brass"/>
+    </visual>
+  </link>
+
+  <!-- ================= GAZEBO PROPERTIES & PLUGINS ================= -->
+  <gazebo reference="base_link"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="tank_link"><material>Gazebo/Blue</material></gazebo>
+  <gazebo reference="left_wheel"><mu1>1.2</mu1><mu2>1.2</mu2><material>Gazebo/Black</material></gazebo>
+  <gazebo reference="right_wheel"><mu1>1.2</mu1><mu2>1.2</mu2><material>Gazebo/Black</material></gazebo>
+  <gazebo reference="front_caster"><mu1>0.001</mu1><mu2>0.001</mu2><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="rear_caster"><mu1>0.001</mu1><mu2>0.001</mu2><material>Gazebo/Grey</material></gazebo>
+
+  <gazebo reference="left_upper_arm"><gravity>false</gravity><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="left_forearm"><gravity>false</gravity><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="left_nozzle_link"><gravity>false</gravity><material>Gazebo/Gold</material></gazebo>
+  <gazebo reference="right_upper_arm"><gravity>false</gravity><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="right_forearm"><gravity>false</gravity><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="right_nozzle_link"><gravity>false</gravity><material>Gazebo/Gold</material></gazebo>
+
+  <gazebo>
+    <plugin name="gazebo_ros_diff_drive" filename="libgazebo_ros_diff_drive.so">
+      <update_rate>50</update_rate>
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>0.54</wheel_separation>
+      <wheel_diameter>0.22</wheel_diameter>
+      <max_wheel_torque>28.0</max_wheel_torque>
+      <max_wheel_acceleration>2.5</max_wheel_acceleration>
+      <command_topic>cmd_vel</command_topic>
+      <odometry_topic>odom</odometry_topic>
+      <odometry_frame>odom</odometry_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <publish_odom>true</publish_odom>
+      <publish_odom_tf>true</publish_odom_tf>
+      <publish_wheel_tf>true</publish_wheel_tf>
+    </plugin>
+
+    <plugin name="gazebo_ros_joint_pose_trajectory" filename="libgazebo_ros_joint_pose_trajectory.so">
+      <update_rate>20</update_rate>
+    </plugin>
+
+    <plugin name="gazebo_ros_joint_state_publisher" filename="libgazebo_ros_joint_state_publisher.so">
+      <update_rate>30</update_rate>
+      <joint_name>left_shoulder_joint</joint_name>
+      <joint_name>left_elbow_joint</joint_name>
+      <joint_name>right_shoulder_joint</joint_name>
+      <joint_name>right_elbow_joint</joint_name>
+    </plugin>
+  </gazebo>
+</robot>

@@ -1,0 +1,72 @@
+arena:
+  width: 18.0
+  height: 13.6
+  resolution: 0.25
+  robot_inflation_radius: 0.30
+  corridors_y: [2.40, 6.80, 11.20]
+  headlands_x: [1.75, 16.25]
+  orchard_100m_scale_factor: 6.25
+
+robot:
+  start_pose: {x: 1.75, y: 2.40, yaw: 0.0}
+  chassis_size_m: [0.72, 0.50, 0.16]
+  wheel_diameter_m: 0.22
+  wheel_separation_m: 0.54
+  tank_size_m: [0.50, 0.38, 0.34]
+  tank_capacity_l: 60.0
+  initial_tank_l: 60.0
+  shoulder_y_offset: 0.25
+  shoulder_z_height: 0.56
+  link1_length: 0.45
+  link2_length: 0.45
+  flow_rate_per_arm_lps: 3.6
+  valve_ramp_s: 0.08
+  valve_shutoff_lag_s: 0.05
+
+refill_station:
+  x: 1.75
+  y: 4.60
+  label: "Refill Station"
+
+# Blocked rectangular regions in world meters [x_min, y_min, x_max, y_max]
+# Dedicated 1.26 m wide roads: Corr 1 [1.77, 3.03], Corr 2 [6.17, 7.43], Corr 3 [10.57, 11.83]
+# West Headland [1.12, 2.38], East Headland [15.62, 16.88]
+blocked_regions:
+  # Perimeter fence
+  - {name: "wall_south", x_min: 0.0,  y_min: 0.0,  x_max: 18.0, y_max: 0.5}
+  - {name: "wall_north", x_min: 0.0,  y_min: 13.1, x_max: 18.0, y_max: 13.6}
+  - {name: "wall_west",  x_min: 0.0,  y_min: 0.0,  x_max: 1.0,  y_max: 13.6}
+  - {name: "wall_east",  x_min: 17.0, y_min: 0.0,  x_max: 18.0, y_max: 13.6}
+
+  # Grass planting beds strictly outside the dedicated roads (open at headlands x<2.50 and x>15.50)
+  - {name: "row_south_edge", x_min: 2.50, y_min: 0.50,  x_max: 15.50, y_max: 1.75}
+  - {name: "row_1_2_strip",  x_min: 2.50, y_min: 3.05,  x_max: 15.50, y_max: 6.15}
+  - {name: "row_2_3_strip",  x_min: 2.50, y_min: 7.45,  x_max: 15.50, y_max: 10.55}
+  - {name: "row_north_edge", x_min: 2.50, y_min: 11.85, x_max: 15.50, y_max: 13.10}
+
+  # Static obstacles (drainage trenches & road blocks) forcing A* detours
+  - {name: "obs_east_trench", x_min: 15.50, y_min: 4.15,  x_max: 17.00, y_max: 5.05}
+  - {name: "obs_west_trench", x_min: 1.00,  y_min: 8.55,  x_max: 2.50,  y_max: 9.45}
+  - {name: "obs_corr1_block", x_min: 10.35, y_min: 2.75,  x_max: 11.15, y_max: 3.05}
+  - {name: "obs_corr3_block", x_min: 6.35,  y_min: 10.55, x_max: 7.15,  y_max: 10.85}
+
+# 12 Citrus trees strictly inside grass planting beds (y_corr +- 1.45 m)
+# Root targets (1.45 - R_root = 0.67..0.93 m) lie outside the 0.63 m road curb so arms reach cleanly over curb.
+trees:
+  # Corridor 1 (stop_y = 2.40)
+  - {id: "T01", corridor: 1, x: 4.75,  y: 0.95,  stop_x: 4.75,  stop_y: 2.40, height_m: 0.80, canopy_diam_m: 0.98, root_radius_m: 0.52, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.8, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.16}
+  - {id: "T02", corridor: 1, x: 4.75,  y: 3.85,  stop_x: 4.75,  stop_y: 2.40, height_m: 1.00, canopy_diam_m: 1.28, root_radius_m: 0.64, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.8, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.20}
+  - {id: "T03", corridor: 1, x: 8.75,  y: 0.95,  stop_x: 8.75,  stop_y: 2.40, height_m: 1.20, canopy_diam_m: 1.54, root_radius_m: 0.75, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.8, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.24}
+  - {id: "T04", corridor: 1, x: 12.75, y: 3.85,  stop_x: 12.75, stop_y: 2.40, height_m: 1.00, canopy_diam_m: 1.32, root_radius_m: 0.66, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.7, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.20}
+
+  # Corridor 2 (stop_y = 6.80)
+  - {id: "T05", corridor: 2, x: 4.75,  y: 5.35,  stop_x: 4.75,  stop_y: 6.80, height_m: 0.80, canopy_diam_m: 1.06, root_radius_m: 0.55, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.9, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.16}
+  - {id: "T06", corridor: 2, x: 8.75,  y: 8.25,  stop_x: 8.75,  stop_y: 6.80, height_m: 1.00, canopy_diam_m: 1.26, root_radius_m: 0.63, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.9, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.20}
+  - {id: "T07", corridor: 2, x: 12.75, y: 5.35,  stop_x: 12.75, stop_y: 6.80, height_m: 0.80, canopy_diam_m: 1.04, root_radius_m: 0.54, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.7, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.16}
+  - {id: "T08", corridor: 2, x: 12.75, y: 8.25,  stop_x: 12.75, stop_y: 6.80, height_m: 1.20, canopy_diam_m: 1.58, root_radius_m: 0.77, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.9, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.24}
+
+  # Corridor 3 (stop_y = 11.20)
+  - {id: "T09", corridor: 3, x: 4.75,  y: 9.75,  stop_x: 4.75,  stop_y: 11.20, height_m: 1.20, canopy_diam_m: 1.60, root_radius_m: 0.78, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 29.0, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.24}
+  - {id: "T10", corridor: 3, x: 8.75,  y: 12.65, stop_x: 8.75,  stop_y: 11.20, height_m: 0.80, canopy_diam_m: 1.08, root_radius_m: 0.56, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.6, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.16}
+  - {id: "T11", corridor: 3, x: 12.75, y: 9.75,  stop_x: 12.75, stop_y: 11.20, height_m: 1.20, canopy_diam_m: 1.52, root_radius_m: 0.74, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.7, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.24}
+  - {id: "T12", corridor: 3, x: 12.75, y: 12.65, stop_x: 12.75, stop_y: 11.20, height_m: 1.00, canopy_diam_m: 1.34, root_radius_m: 0.68, root_band_width_m: 0.35, root_depth_m: 0.25, soil_moisture_pct: 28.9, target_moisture_pct: 32.0, app_efficiency: 0.90, nozzle_z_m: 0.20}
