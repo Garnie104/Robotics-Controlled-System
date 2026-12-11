@@ -172,10 +172,15 @@ class AStarNavigator(Node):
 
         if self.drive_phase == "ALIGN_GOAL_YAW" or self.wp_idx >= len(self.waypoints):
             yaw_err = normalize_angle(self.goal_yaw - self.yaw)
+            gid = self.active_goal["id"] if self.active_goal else "goal"
+            # Dual-arm robot is axially symmetric at tree stops; avoid pointless 180-deg spins
+            if gid.startswith("STOP_"):
+                alt_err = normalize_angle(self.goal_yaw + math.pi - self.yaw)
+                if abs(alt_err) < abs(yaw_err):
+                    yaw_err = alt_err
             if abs(yaw_err) < 0.025:
                 self._stop_robot()
                 self.nav_state = "IDLE"
-                gid = self.active_goal["id"] if self.active_goal else "goal"
                 self.active_goal = None
                 self._publish_status("ARRIVED", gid)
                 return

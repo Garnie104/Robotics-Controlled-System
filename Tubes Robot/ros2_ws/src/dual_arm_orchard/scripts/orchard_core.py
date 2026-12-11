@@ -349,14 +349,12 @@ def build_stops_from_cfg(cfg: dict) -> list:
         t_enriched.update(vri)
         key = (round(float(t["stop_x"]), 3), round(float(t["stop_y"]), 3))
         if key not in seen:
-            corridor = int(t["corridor"])
-            yaw = 0.0 if corridor == 1 else math.pi
             entry = {
                 "stop_id": f"STOP_{len(grouped) + 1}",
                 "x": key[0],
                 "y": key[1],
-                "yaw": yaw,
-                "corridor": corridor,
+                "yaw": 0.0,
+                "corridor": int(t["corridor"]),
                 "trees": [],
                 "required_l": 0.0,
             }
@@ -367,17 +365,59 @@ def build_stops_from_cfg(cfg: dict) -> list:
     return grouped
 
 
-def _pareto_insert(states_list, tank_rem: float, dist: float, trace: list):
-    """Maintain non-dominated Pareto front (higher tank_rem, lower dist)."""
-    for t_s, d_s, _ in states_list:
-        if t_s >= tank_rem - 1e-6 and d_s <= dist + 1e-6:
-            return
+def _pareto_insert(states_list, tank_rem: float, dist: float, latency_sum: float, trace: list):
+    """
+    Maintain non-dominated Pareto front (higher tank_rem, lower dist),
+    using cumulative stop service latency as a general tie-breaker on equal-distance paths.
+    """
+    for t_s, d_s, l_s, _ in states_list:
+        if t_s >= tank_rem - 1e-6:
+            if d_s < dist - 1e-4 or (abs(d_s - dist) <= 1e-4 and l_s <= latency_sum + 1e-4):
+                return
     filtered = [
         item for item in states_list
-        if not (tank_rem >= item[0] - 1e-6 and dist <= item[1] + 1e-6)
+        if not (
+            tank_rem >= item[0] - 1e-6
+            and (
+                dist < item[1] - 1e-4
+                or (abs(dist - item[1]) <= 1e-4 and latency_sum <= item[2] + 1e-4)
+            )
+        )
     ]
-    filtered.append((tank_rem, dist, trace))
+    filtered.append((tank_rem, dist, latency_sum, trace))
     states_list[:] = filtered
+
+
+def _arrival_tangent(prev_xy: tuple, waypoints: list) -> tuple:
+    """Extract the incoming motion direction (dx, dy) from the last non-trivial A* segment."""
+    pts = [prev_xy] + list(waypoints or [])
+    for idx in range(len(pts) - 1, 0, -1):
+        dx = pts[idx][0] - pts[idx - 1][0]
+        dy = pts[idx][1] - pts[idx - 1][1]
+        if math.hypot(dx, dy) > 0.15:
+            return (dx, dy)
+    if len(pts) >= 2:
+        dx = pts[-1][0] - pts[0][0]
+        dy = pts[-1][1] - pts[0][1]
+        if math.hypot(dx, dy) > 1e-6:
+            return (dx, dy)
+    return (1.0, 0.0)
+
+
+def _symmetric_stop_yaw(stop: dict, arrival_dx: float, arrival_dy: float) -> float:
+    """
+    Align the robot perpendicular to the stop->tree vector (so lateral dual arms face trees cleanly),
+    picking whichever of the two 180-deg symmetric orientations best matches the actual A* arrival vector.
+    """
+    tree_dx = sum(float(t["x"]) - stop["x"] for t in stop["trees"]) / max(len(stop["trees"]), 1)
+    tree_dy = sum(abs(float(t["y"]) - stop["y"]) for t in stop["trees"]) / max(len(stop["trees"]), 1)
+    tree_abs_dx = sum(abs(float(t["x"]) - stop["x"]) for t in stop["trees"]) / max(len(stop["trees"]), 1)
+    arr_yaw = math.atan2(arrival_dy, arrival_dx)
+    if tree_dy >= tree_abs_dx:
+        candidates = (0.0, math.pi)
+    else:
+        candidates = (math.pi / 2.0, -math.pi / 2.0)
+    return min(candidates, key=lambda c: abs(math.atan2(math.sin(c - arr_yaw), math.cos(c - arr_yaw))))
 
 
 def optimize_capacitated_route(
@@ -392,6 +432,8 @@ def optimize_capacitated_route(
     Exact Global Capacitated Shortest-Path Routing via Pareto Dynamic Programming.
     Finds the mathematically optimal stop visitation sequence AND refill timing
     under finite tank capacity on the real C-space A* distance matrix.
+    Uses minimum cumulative service latency as a secondary tie-breaker so equal-distance
+    paths serve stops on the outbound pass instead of passing them dry.
     Also evaluates Naive Fixed Sweep and Local Fixed-Order A* baselines.
     """
     t0 = time.perf_counter()
@@ -402,8 +444,8 @@ def optimize_capacitated_route(
     dist_mat = grid.compute_distance_matrix(coords)
 
     # 1) Global Capacitated DP over visited bitmask
-    # dp[(mask, node)] -> list of (tank_rem, total_dist, action_trace)
-    dp = {(0, 0): [(initial_tank_l, 0.0, [])]}
+    # dp[(mask, node)] -> list of (tank_rem, total_dist, latency_sum, action_trace)
+    dp = {(0, 0): [(initial_tank_l, 0.0, 0.0, [])]}
 
     # Bucket masks by popcount so DP flows strictly forward
     masks_by_k = [[] for _ in range(n + 1)]
@@ -418,12 +460,13 @@ def optimize_capacitated_route(
                 for u in range(2, m):
                     if (mask, u) not in dp:
                         continue
-                    for tank_rem, d_so_far, trace in dp[(mask, u)]:
+                    for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
                         if tank_rem < tank_cap_l - 1e-6:
                             _pareto_insert(
                                 refill_states,
                                 tank_cap_l,
                                 d_so_far + dist_mat[u][1],
+                                lat_so_far,
                                 trace + [("REFILL", None)],
                             )
 
@@ -435,7 +478,7 @@ def optimize_capacitated_route(
             for u in range(m):
                 if (mask, u) not in dp:
                     continue
-                for tank_rem, d_so_far, trace in dp[(mask, u)]:
+                for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
                     for s_idx in range(n):
                         if mask & (1 << s_idx):
                             continue
@@ -443,20 +486,25 @@ def optimize_capacitated_route(
                         if tank_rem + 1e-6 >= req:
                             v_node = s_idx + 2
                             new_mask = mask | (1 << s_idx)
+                            d_new = d_so_far + dist_mat[u][v_node]
                             nxt = dp.setdefault((new_mask, v_node), [])
                             _pareto_insert(
                                 nxt,
                                 round(tank_rem - req, 4),
-                                d_so_far + dist_mat[u][v_node],
+                                d_new,
+                                lat_so_far + d_new,
                                 trace + [("STOP", s_idx)],
                             )
 
     full_mask = (1 << n) - 1
+    best_key = (float("inf"), float("inf"))
     best_dist = float("inf")
     best_trace = []
     for u in range(2, m):
-        for tank_rem, d_val, trace in dp.get((full_mask, u), []):
-            if d_val < best_dist:
+        for tank_rem, d_val, lat_val, trace in dp.get((full_mask, u), []):
+            key = (round(d_val, 3), lat_val)
+            if key < best_key:
+                best_key = key
                 best_dist = d_val
                 best_trace = trace
 
@@ -498,23 +546,29 @@ def optimize_capacitated_route(
         cur_xy = (gx, gy)
         tank -= req
 
-    # Compute yaw aligned to entry direction for each planned stop in best_trace
+    # Compute yaw aligned to actual A* arrival vector for each planned stop in best_trace
     planned_schedule = []
     prev_xy = start_xy
     for kind, s_idx in best_trace:
         if kind == "REFILL":
+            leg = grid.plan_astar(prev_xy, refill_xy, smooth=True)
+            arr_dx, arr_dy = _arrival_tangent(prev_xy, leg["waypoints"])
+            refill_yaw = math.pi / 2.0 if abs(arr_dy) >= abs(arr_dx) and arr_dy >= 0 else (
+                -math.pi / 2.0 if abs(arr_dy) >= abs(arr_dx) else (0.0 if arr_dx >= 0 else math.pi)
+            )
             planned_schedule.append({
                 "type": "REFILL",
                 "goal_id": "REFILL_STATION",
                 "x": refill_xy[0],
                 "y": refill_xy[1],
-                "yaw": math.pi / 2.0,
+                "yaw": refill_yaw,
             })
             prev_xy = refill_xy
         else:
             s = stops[s_idx]
-            # Align robot along corridor (+X or -X) matching travel approach so arms face trees squarely
-            yaw = 0.0 if s["x"] >= prev_xy[0] else math.pi
+            leg = grid.plan_astar(prev_xy, (s["x"], s["y"]), smooth=True)
+            arr_dx, arr_dy = _arrival_tangent(prev_xy, leg["waypoints"])
+            yaw = _symmetric_stop_yaw(s, arr_dx, arr_dy)
             planned_schedule.append({
                 "type": "STOP",
                 "stop_idx": s_idx,

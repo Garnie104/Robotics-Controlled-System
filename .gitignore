@@ -22,4 +22,7 @@ Tubes Robot/ros2_ws/build/
 Tubes Robot/ros2_ws/install/
 Tubes Robot/ros2_ws/log/
 
+# Local WSL2 / ROS 2 environment setup scripts
+Tubes Robot/setup_ros2/
+
 
