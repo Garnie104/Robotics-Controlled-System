@@ -51,11 +51,12 @@ Paket simulasi ROS 2 **`dual_arm_orchard`** sudah selesai dibangun dan diuji pad
 | **Akurasi Lengan 2-DoF** | **[Memenuhi target]** Selisih (*error*) posisi ujung penyemprot rata-rata **`1,60 cm`** (maks **`2,79 cm`** $\le 3\text{ cm}$), aman tanpa menyentuh batang. |
 | **Dosis Virtual & Kecepatan** | **[Memenuhi target]** Total air `153,07 L` (selisih dosis maks **`1,40%`** $\le 5\%$) dengan laju rata-rata **`11,50 detik/pohon`** ($\le 24\text{ detik/pohon}$). |
 
-### Visualisasi Lintasan A\* & Penjelasan Objek Simulasi
+### Visualisasi Lintasan A\*, Simulasi 3D Gazebo & Penjelasan Objek
 
-![Grafik Lintasan Optimal Global Capacitated A*](ros2_ws/src/dual_arm_orchard/results/fig_1_orchard_astar_trajectory.png)
-
-**Gambar 2. Grafik Lintasan Optimal Global Capacitated A\* (3 Koridor, 12 Pohon, 2× Refill)**
+| Grafik Lintasan Optimal A\* | Tampilan Simulasi 3D Gazebo 11 (ROS 2) |
+| :---: | :---: |
+| ![Grafik Lintasan Optimal Global Capacitated A*](ros2_ws/src/dual_arm_orchard/results/fig_1_orchard_astar_trajectory.png) | ![Tampilan Simulasi 3D di Gazebo 11](Gambar_3_Simulasi_Gazebo_3D.png) |
+| **Gambar 2. Grafik Lintasan Optimal A\* (3 Koridor, 2× Refill)** | **Gambar 3. Tampilan Simulasi 3D di Gazebo 11 (ROS 2 Humble)** |
 
 | Simbol / Warna di Grafik | Objek & Penjelasan dalam Simulasi |
 | :--- | :--- |
