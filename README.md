@@ -55,8 +55,9 @@ Robotic & Controlled System/
    - Menambahkan `use_sim_time: True` pada `rviz2`, `-Y syaw` pada `spawn_entity.py`, `ParameterValue` pada `auto_exit`, serta memperbarui pusat grid/kamera `.rviz` untuk peta 5 koridor.
    - Memperbaiki tampilan `fig_2` (stack waktu *replan* + kotak batas `< 50 ms`), `fig_3` (legenda tinggi pohon tidak menutupi batang), dan `fig_4` (garis batas `15 L` + label status detour).
 7. **Pembaruan Diagram, Paper & Dokumentasi:**
-   - Memperbarui **`Gambar_1_Arsitektur_Sistem`** (`.drawio` & `.png`) dan **`Gambar_2_Flowchart_Sistem`** (`.drawio` & `.png`) agar mencakup 5 koridor, selektif kelembapan `DRY/SKIP`, LiDAR `/scan`, rem darurat, *live replanning*, dan *leveling wrist* `/joint_states`.
-   - Memperbarui **`Laporan_Akhir_Paper_Tubes`** (`.md`, `.docx`, `.pdf`) dengan hasil **Gazebo 11 *end-to-end*** terbaru pada keempat skenario.
+   - Memperbarui **`Gambar_1_Arsitektur_Sistem`** (`.drawio` & `.png`), **`Gambar_2_Flowchart_Sistem`** (`.drawio` & `.png`), dan **`Gambar_3_Simulasi_Gazebo_3D.png`** (tangkapan layar terbaru arena 5 koridor + 4 dinding keliling + peti dinamis + robot 6-sendi di Gazebo 11).
+   - Menambahkan skrip uji unit & integritas aset otomatis **`test/test_orchard_core.py`** (13 pengujian `unittest`/`pytest` tanpa dependensi tambahan).
+   - Memperbarui **`Laporan_Akhir_Paper_Tubes`** (`.md`, `.docx`, `.pdf`) dan menyelaraskan **`PANDUAN_IMPLEMENTASI_SIMULASI_ROS.md`** serta **`RINGKASAN_TRANSISI_DAN_HANDOFF.md`** dengan kondisi terbaru.
 
 ### Cara Menjalankan Setelah `git pull` (Untuk Rekan Tim)
 ```bash
@@ -66,6 +67,9 @@ rm -rf build install log
 source /opt/ros/humble/setup.bash
 colcon build
 source install/setup.bash
+
+# Jalankan uji unit & integritas aset otomatis (~0.5 detik):
+python3 -m unittest discover -s src/dual_arm_orchard/test -v
 
 # Contoh menjalankan 4 skenario di Gazebo 11 + RViz2:
 ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=3row rviz:=true

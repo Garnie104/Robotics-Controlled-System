@@ -1,76 +1,110 @@
-# Panduan Teknis Implementasi Simulasi ROS (Untuk Rekan Tim)
+# Panduan Teknis Simulasi ROS 2 (Untuk Rekan Tim)
 
-Panduan ini disusun khusus untuk rekan tim yang bertugas menyiapkan *environment* **ROS**, membangun simulasi 3D, dan mengambil data uji untuk **Section III & IV** pada `Tubes Robot/Laporan_Akhir_Paper_Tubes.md`.
+Panduan ini disusun sebagai acuan praktis untuk rekan tim yang baru melakukan `git pull` guna menjalankan *build*, uji cepat, dan simulasi 3D **Dual-Arm Mobile Robot** (`dual_arm_orchard`) pada **ROS 2 Humble + Gazebo 11 + RViz2**.
 
-> **Baca lebih dulu jika butuh konteks keputusan:** `Dokumentasi_Proyek/RINGKASAN_TRANSISI_DAN_HANDOFF.md`.  
-> **Prinsip utama:** Jaga sistem tetap ringan (pakai *known map* 2D + pose simulator, **tanpa** kamera/OpenCV/ArUco/SLAM, **tanpa** simulasi fluida air fisik).
+> **Baca juga konteks keputusan proyek:** [RINGKASAN_TRANSISI_DAN_HANDOFF.md](RINGKASAN_TRANSISI_DAN_HANDOFF.md) dan spesifikasi angka lengkap di [SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md](SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md).  
+> **Prinsip desain:** Tetap ringan & fokus pada *path planning* serta *dual-arm IK* (**tanpa** kamera/OpenCV/ArUco/SLAM, **tanpa** simulasi fluida air fisik). Persepsi rintangan dinamis menggunakan **LiDAR 2D (`/scan`)**.
 
 ---
 
-## 1. Spesifikasi *Environment* yang Disarankan
+## 1. Status Implementasi & Lingkungan
 
-Agar seragam dan minim masalah kompatibilitas:
-* **OS:** Ubuntu 22.04 LTS (Native / Dual Boot / VM / WSL2 dengan ruang kosong minimal **15–20 GB**).
+Seluruh kode simulasi, dunia 3D, skenario uji, dan data hasil fisika penuh **Gazebo 11** (`RTF = 1,00×`) **sudah selesai diimplementasikan dan tervalidasi**.
+
+* **OS:** Ubuntu 22.04 LTS (Native / WSL2 dengan ruang kosong minimal 15–20 GB).
 * **ROS:** **ROS 2 Humble Hawksbill** (`ros-humble-desktop`).
-* **Simulator 3D:** **Gazebo** (atau **RViz2** jika ingin paling ringan untuk visualisasi URDF + jalur).
-* **Bahasa & Library Python:** Python 3 (`rclpy`, `numpy`, `matplotlib`, `csv`).
+* **Simulator 3D:** **Gazebo 11** (`gazebo_ros_pkgs`, `real_time_update_rate = 500`, `max_step_size = 0,002 s` → `RTF = 1,00×`) dan **RViz2** (`use_sim_time: True`).
+* **Bahasa & Library Python:** Python 3 (`rclpy`, `numpy`, `matplotlib`, `pyyaml`, `csv`, `unittest`).
 
 ---
 
-## 2. Struktur Folder Kerja yang Disarankan
-
-Simpan seluruh kode simulasi di dalam `Tubes Robot/ros2_ws/` agar rapi saat di-*push*:
+## 2. Struktur Paket `dual_arm_orchard`
 
 ```text
 Tubes Robot/ros2_ws/src/dual_arm_orchard/
-├── urdf/          # Model robot (differential drive + 2 lengan planar 2-DoF)
-├── worlds/        # 1 arena statis 3 koridor (9–12 pohon, halangan, refill station)
-├── config/        # Peta grid 2D (known map) & koordinat/tinggi pohon (0.8, 1.0, 1.2 m)
-├── scripts/       # Node Python: astar_nav.py, dual_arm_ik.py, fsm_logger.py
-├── launch/        # File launch untuk menjalankan arena + semua node sekaligus
-└── results/       # Output CSV hasil uji & grafik Matplotlib untuk Section III paper
+├── urdf/          # dual_arm_robot.urdf (differential drive + 6 sendi: bahu, siku, leveling wrist + lidar_link)
+├── worlds/        # orchard_3corridors.world (3 koridor, 12 pohon) & orchard_5corridors.world (5 koridor, 20 pohon, 4 dinding keliling)
+├── config/        # 4 YAML skenario (3row, 5row_full, 5row_selective, 5row_dynamic) & dual_arm_orchard.rviz
+├── materials/     # Tekstur & material papan label pohon (termasuk Label_T01_5ROW..T20_5ROW)
+├── meshes/        # Aset visual 3D STL robot & komponen
+├── scripts/
+│   ├── orchard_core.py               # VRI neraca air tanah, IK/FK 2-DoF, C-space, is_on_detectable_road, A*/Dijkstra, DP/greedy
+│   ├── astar_nav.py                  # Navigasi ortogonal sim-clock, filter /scan, rem darurat RECOVER_BACK, live replanning
+│   ├── dual_arm_ik.py                # Kendali 6 sendi (termasuk leveling wrist), delta timing Gazebo, sinkronisasi /joint_states
+│   ├── dynamic_obstacle_manager.py   # Memunculkan peti rintangan dinamis via /spawn_entity & penanda RViz2
+│   ├── sim_kinematic_bridge.py       # Jembatan kinematik 50 Hz (6 sendi) + raycast sintetis 2D /scan (10 Hz)
+│   ├── fsm_logger.py                 # FSM sim-clock, startup handshake WAIT_READY, katup 20 Hz, auto_exit, CSV/JSON/PNG
+│   └── generate_5corridors_assets.py # Generator ulang YAML/world/label 5 koridor
+├── test/
+│   └── test_orchard_core.py          # 13 uji unit & integritas aset otomatis (unittest / pytest)
+├── launch/        # orchard_gazebo.launch.py & orchard_rviz.launch.py
+└── results/       # Output telemetry CSV, summary_metrics.json, dan 4 grafik Matplotlib per skenario
 ```
 
 ---
 
-## 3. Urutan Pengerjaan (5 Langkah Praktis)
+## 3. Spesifikasi Teknis Utama
 
-### Langkah 1 — Setup & Tes Awal ROS 2
-1. Pasang `ROS 2 Humble` dan paket pendukung (`gazebo_ros_pkgs`, `robot_state_publisher`, `joint_state_publisher`).
-2. Pastikan ROS berjalan normal dengan tes bawaan (`talker` & `listener`), lalu buat *workspace* `colcon build`.
-
-### Langkah 2 — Buat Model Robot (URDF) & Arena 3 Koridor Statis
-1. **URDF Robot:**
-   * *Mobile base:* Roda kiri & kanan (*differential drive* plugin `/cmd_vel` & `/odom`) + roda penyeimbang (*caster*).
-   * *Dual-Arm (kiri & kanan):* Masing-masing **2 sendi putar (*revolute*)** — bahu dan siku — dengan panjang tautan **$L_1 = 0{,}45\text{ m}$** dan **$L_2 = 0{,}45\text{ m}$** (total $0{,}90\text{ m}$), massa link dibuat ringan agar robot tidak terguling.
-   * *Nozzle:* Tambahkan objek kerucut/silinder kecil di ujung lengan yang warnanya/visibilitasnya berubah saat status **SIRAM = ON** (pengganti simulasi fluida air).
-2. **Arena 3D Statis (`.world`):**
-   * Buat **3 koridor lurus** + penghubung ujung (*headland*), **9–12 pohon sederhana** (silinder batang + tajuk variasi tinggi `0,8 m`, `1,0 m`, `1,2 m`), beberapa kotak **rintangan statis**, dan **1 titik *refill station***.
-
-### Langkah 3 — Peta Grid 2D & Node Navigasi A* (`astar_nav.py`)
-1. Definisikan matriks peta grid 2D (*known map*, `Lecture 6 Slide 23`) yang koordinatnya cocok 1:1 dengan posisi pohon & rintangan di file `.world`.
-2. Implementasikan algoritma **A\*** untuk mencari rute terpendek dari posisi robot ke titik berhenti di samping pohon target.
-3. Tambahkan logika tangki virtual: jika sisa air `< kebutuhan pohon berikutnya`, set target A\* ke koordinat ***refill station*** terlebih dahulu sebelum lanjut menyiram.
-4. Gerakkan robot mengikuti *waypoint* A\* menggunakan gerak sederhana *Turn–Move–Turn* (`Lecture 6 Slide 15`) melalui topic `/cmd_vel` dengan membaca posisi `/odom`.
-
-### Langkah 4 — Node Dual-Arm 2-DoF IK (`dual_arm_ik.py`) & FSM (`fsm_logger.py`)
-1. Saat robot tiba di titik henti pohon, baca koordinat akar (`radius 0,5–0,8 m`) dan tinggi pohon (`0,8–1,2 m`) dari file peta/konfigurasi (*Task Space* $\rightarrow$ *Joint Space*, `Lecture 3 Slide 41` & `Lecture 4`).
-2. Hitung sudut sendi bahu ($\theta_1$) dan siku ($\theta_2$) menggunakan rumus **Inverse Kinematics 2-Link** tanpa menyentuh pusat batang utama.
-3. Jalankan kedua lengan kiri dan kanan secara **goal-coordinated** (bersamaan jika kiri-kanan ada pohon target, atau satu sisi sesuai baris), aktifkan indikator semprot virtual sesuai durasi dosis **`10–15 L/pohon`**, lalu kembalikan sudut lengan ke posisi lipat (*stowed*) sesuai alur FSM di `Gambar_2_Flowchart_Sistem.png`.
-
-### Langkah 5 — Uji 3 Skenario & Simpan Data untuk Section III Paper
-Jalankan simulasi dan pastikan `fsm_logger.py` menyimpan hasil uji ke folder `results/` (`.csv` + grafik `.png` via Matplotlib) untuk **3 skenario wajib** beserta target yang harus dibuktikan:
-
-| Skenario Uji | Data & Target yang Harus Tercatat di CSV/Grafik |
-| :--- | :--- |
-| **1. Variasi Tinggi Pohon (`0,8 m`, `1,0 m`, `1,2 m`)** | Galat posisi ujung lengan (*nozzle*) terhadap target zona akar (**target $\le 3\text{ cm}$**) & bebas tabrakan batang. |
-| **2. Navigasi Multi-Koridor A* (9–12 pohon + halangan)** | Panjang lintasan A\* vs rute tanpa optimasi, waktu komputasi A\* (**target $< 50\text{ ms}$**), dan proyeksi matematis ke kebun `100 m`. |
-| **3. Penjadwalan *Refill* & Dosis Virtual** | Akurasi takaran virtual (**target `10–15 L ± 5%`**), laju operasi rata-rata (**target $\le 24\text{ detik/pohon}$**), dan log perjalanan balik ke *refill station*. |
+1. **Robot URDF (6-Sendi + LiDAR 2D):**
+   * Sasis *differential drive* `0,72 × 0,50 m` (jarak roda `0,54 m`, diameter roda `0,22 m`), tangki virtual `60 L`.
+   * Dual-Arm 2-DoF ($L_1 = L_2 = 0{,}45\text{ m}$, tinggi bahu `0,56 m`) ditambah sendi pergelangan *revolute* `left/right_nozzle_joint` agar *nozzle* selalu tegak lurus `-Z` (**0,00°**).
+   * Posisi lipat (*non-crossing stow*): $\theta_1 = 1{,}50\text{ rad}$, $\theta_2 = 2{,}78\text{ rad}$ (celah antar-ujung `18,65 cm`, `5 cm` di atas tangki).
+   * Sensor `lidar_link` di depan sasis (`xyz = [0,34; 0; 0,17] m`), `121` sinar, `±120°`, `0,22–4,50 m`, `10 Hz`.
+2. **Navigasi, Live Replanning, & Rem Darurat:**
+   * Toleransi berhenti akhir rapat (`< 1,5 cm` atau `< 3,5 cm` *along-track*, yaw `< 0,012 rad`).
+   * Deteksi `/scan` menggunakan `is_on_detectable_road(static_margin=0.14)` agar peti di tepi jalan tetap terdeteksi tanpa *false positive* dinding statis, dengan perlindungan sel robot (`protect_cell`).
+   * Rem darurat aktif bila ada objek di sektor depan `< 0,65 m` → mundur `RECOVER_BACK` (`0,40 m`) → panggil ulang A\*.
+3. **FSM & Dosis Virtual VRI:**
+   * Berbasis **ROS 2 Simulation Clock** (`/clock`), dilengkapi *startup handshake* `WAIT_READY` dan `auto_exit` bersih.
+   * Integrator katup solenoid virtual `20 Hz` (*ramp-up* `0,08 s`, *shutoff lag* `0,05 s`) dengan margin keamanan tangki `+0,35 L`.
 
 ---
 
-## 4. Output yang Dikembalikan Setelah Selesai
-1. Kode simulasi ROS di `Tubes Robot/ros2_ws/`.
-2. File hasil uji `.csv` dan grafik `.png` di `results/`.
-3. Video rekaman demo simulasi ROS untuk presentasi **Minggu 15–16**.
-4. Data angka & grafik tersebut nantinya akan dipakai untuk melengkapi **Section III (Hasil Simulasi & Pembahasan)** dan **Section IV (Kesimpulan)** pada `Tubes Robot/Laporan_Akhir_Paper_Tubes.md`.
+## 4. Perintah Build, Uji Cepat, dan Menjalankan Simulasi (WSL2)
+
+### A. Build Workspace
+```bash
+source /opt/ros/humble/setup.bash
+cd "/mnt/c/Users/daffa/Documents/TUBES robot/Tubes Robot/ros2_ws"
+colcon build --packages-select dual_arm_orchard
+source install/setup.bash
+```
+
+### B. Jalankan Uji Unit Otomatis (~1 detik)
+```bash
+python3 -m unittest discover -s "/mnt/c/Users/daffa/Documents/TUBES robot/Tubes Robot/ros2_ws/src/dual_arm_orchard/test" -v
+```
+*(Bisa juga dijalankan memakai `pytest` jika terpasang.)*
+
+### C. Jalankan 4 Skenario di Gazebo 11 / RViz2
+```bash
+# 1) Arena 5 koridor + rintangan dinamis (Gazebo 11 + RViz2 berdampingan)
+ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=5row_dynamic rviz:=true
+
+# 2) Mode otomatis berhenti & menyimpan hasil (mis. 3row / 5row_full / 5row_selective / 5row_dynamic)
+ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=3row gui:=false rviz:=false auto_exit:=true
+
+# 3) Mode ringan RViz2 (kinematik bridge 50 Hz + LiDAR sintetis 10 Hz)
+ros2 launch dual_arm_orchard orchard_rviz.launch.py scenario:=5row_selective
+```
+
+> **Catatan WSL2 dengan spasi pada path:** Gazebo 11 memuat file STL robot dengan normal melalui `model://`, tetapi **RViz2** dapat menampilkan pesan gagal muat *mesh* jika path folder mengandung spasi (`.../TUBES robot/...`). Jika ingin visualisasi *mesh* RViz2 bebas pesan tersebut, buat *symlink* tanpa spasi (mis. `ln -s "/mnt/c/Users/daffa/Documents/TUBES robot" ~/tubes_robot`).
+
+---
+
+## 5. Skenario Uji & Berkas Hasil Resmi
+
+Seluruh hasil uji *end-to-end* **Gazebo 11** (`avg_rtf = 0,997×–0,998×`, `0` tabrakan, `exit code = 0`) tersimpan di `Tubes Robot/ros2_ws/src/dual_arm_orchard/results/scenarios/`:
+
+| Skenario | Koridor / Pohon | Waktu (s/Pohon) | Hemat vs Naive | A\* vs Dij. Node | Replan | IK Maks (cm) | Wrist (°) |
+| :--- | :---: | ---: | ---: | ---: | :---: | ---: | ---: |
+| `3row` | 3 / 12 | 20,28 | 36,07% (`-9,26%` vs local) | -49,65% | 0 | 0,84 | 0,00° |
+| `5row_full` | 5 / 20 | 20,24 | 38,23% | -59,74% | 0 | 0,89 | 0,00° |
+| `5row_selective` | 5 / 12 dry, 8 skip | 22,95 | **42,98%** | **-62,96%** | 0 | 0,75 | 0,00° |
+| `5row_dynamic` | 5 / 12 dry, 2 peti | 26,09 (detour) | 32,66% | **-62,96%** | 4 (0,48 ms) | 0,75 | 0,00° |
+
+---
+
+## 6. Sisa Pekerjaan Tim (Menjelang Presentasi)
+1. Merekam video demo cadangan (30–60 detik) skenario `5row_dynamic` di Gazebo 11 + RViz2.
+2. Menyusun **slide PPT presentasi** ringkas berdasarkan `Tubes Robot/Laporan_Akhir_Paper_Tubes.pdf` (jangan menampilkan dokumen paper penuh terus-menerus saat presentasi).
