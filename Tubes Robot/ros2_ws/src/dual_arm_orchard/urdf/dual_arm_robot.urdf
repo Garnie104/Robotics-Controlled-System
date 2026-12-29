@@ -199,13 +199,21 @@
     </visual>
   </link>
 
-  <joint name="left_nozzle_joint" type="fixed">
+  <joint name="left_nozzle_joint" type="revolute">
     <parent link="left_forearm"/>
     <child link="left_nozzle_link"/>
     <origin xyz="0 0.45 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-3.1416" upper="3.1416" effort="5.0" velocity="4.0"/>
+    <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
   <link name="left_nozzle_link">
+    <inertial>
+      <origin xyz="0 0 -0.02" rpy="0 0 0"/>
+      <mass value="0.02"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+    </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry><mesh filename="package://dual_arm_orchard/meshes/spray_nozzle.stl"/></geometry>
@@ -258,13 +266,21 @@
     </visual>
   </link>
 
-  <joint name="right_nozzle_joint" type="fixed">
+  <joint name="right_nozzle_joint" type="revolute">
     <parent link="right_forearm"/>
     <child link="right_nozzle_link"/>
     <origin xyz="0 0.45 0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-3.1416" upper="3.1416" effort="5.0" velocity="4.0"/>
+    <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
   <link name="right_nozzle_link">
+    <inertial>
+      <origin xyz="0 0 -0.02" rpy="0 0 0"/>
+      <mass value="0.02"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+    </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry><mesh filename="package://dual_arm_orchard/meshes/spray_nozzle.stl"/></geometry>
@@ -369,8 +385,10 @@
       <update_rate>30</update_rate>
       <joint_name>left_shoulder_joint</joint_name>
       <joint_name>left_elbow_joint</joint_name>
+      <joint_name>left_nozzle_joint</joint_name>
       <joint_name>right_shoulder_joint</joint_name>
       <joint_name>right_elbow_joint</joint_name>
+      <joint_name>right_nozzle_joint</joint_name>
     </plugin>
   </gazebo>
 </robot>

@@ -7,6 +7,7 @@ from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 SCENARIO_MAPS = {
@@ -70,7 +71,7 @@ def _launch_setup(context, *args, **kwargs):
         parameters=[{
             "map_file": map_file,
             "results_dir": LaunchConfiguration("results_dir"),
-            "auto_exit": LaunchConfiguration("auto_exit"),
+            "auto_exit": ParameterValue(LaunchConfiguration("auto_exit"), value_type=bool),
         }],
         output="screen",
     )

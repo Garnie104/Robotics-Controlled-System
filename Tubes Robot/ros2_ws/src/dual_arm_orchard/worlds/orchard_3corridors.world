@@ -23,7 +23,7 @@
     </gui>
 
     <physics type="ode">
-      <real_time_update_rate>1000</real_time_update_rate>
+      <real_time_update_rate>500</real_time_update_rate>
       <max_step_size>0.002</max_step_size>
     </physics>
 
@@ -96,6 +96,24 @@
         </visual>
       </link>
     </model>
+
+    <!-- Perimeter Walls (matching orchard_map.yaml blocked_regions wall_* 1:1) -->
+    <model name="wall_south"><static>true</static><pose>9.00 0.25 0 0 0 0</pose><link name="link">
+      <collision name="col"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>18.00 0.50 0.60</size></box></geometry></collision>
+      <visual name="vis"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>18.00 0.50 0.60</size></box></geometry><material><ambient>0.42 0.38 0.32 1</ambient><diffuse>0.42 0.38 0.32 1</diffuse></material></visual>
+    </link></model>
+    <model name="wall_north"><static>true</static><pose>9.00 13.35 0 0 0 0</pose><link name="link">
+      <collision name="col"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>18.00 0.50 0.60</size></box></geometry></collision>
+      <visual name="vis"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>18.00 0.50 0.60</size></box></geometry><material><ambient>0.42 0.38 0.32 1</ambient><diffuse>0.42 0.38 0.32 1</diffuse></material></visual>
+    </link></model>
+    <model name="wall_west"><static>true</static><pose>0.50 6.80 0 0 0 0</pose><link name="link">
+      <collision name="col"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>1.00 13.60 0.60</size></box></geometry></collision>
+      <visual name="vis"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>1.00 13.60 0.60</size></box></geometry><material><ambient>0.42 0.38 0.32 1</ambient><diffuse>0.42 0.38 0.32 1</diffuse></material></visual>
+    </link></model>
+    <model name="wall_east"><static>true</static><pose>17.50 6.80 0 0 0 0</pose><link name="link">
+      <collision name="col"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>1.00 13.60 0.60</size></box></geometry></collision>
+      <visual name="vis"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>1.00 13.60 0.60</size></box></geometry><material><ambient>0.42 0.38 0.32 1</ambient><diffuse>0.42 0.38 0.32 1</diffuse></material></visual>
+    </link></model>
 
     <!-- Static Obstacles (Drainage Trenches & Road Blocks) -->
     <model name="obs_east_trench">

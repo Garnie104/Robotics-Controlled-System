@@ -241,7 +241,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.6
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -376,7 +376,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.7
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -436,7 +436,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.8
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -458,14 +458,14 @@ trees:
 dynamic_obstacles:
 - name: dyn_obs_1
   x_min: 6.69
-  y_min: 6.20
+  y_min: 6.2
   x_max: 7.59
-  y_max: 7.40
+  y_max: 7.4
   height_m: 0.55
-  trigger_x_min: 2.00
-  trigger_y_min: 6.00
-  trigger_x_max: 4.20
-  trigger_y_max: 7.60
+  trigger_x_min: 2.0
+  trigger_y_min: 6.0
+  trigger_x_max: 4.2
+  trigger_y_max: 7.6
   require_after_goal: REFILL_STATION
   target_goal_hint: STOP_3
 - name: dyn_obs_2
@@ -474,9 +474,9 @@ dynamic_obstacles:
   x_max: 2.35
   y_max: 5.45
   height_m: 0.55
-  trigger_x_min: 1.00
-  trigger_y_min: 2.10
+  trigger_x_min: 1.0
+  trigger_y_min: 2.1
   trigger_x_max: 2.35
-  trigger_y_max: 3.10
+  trigger_y_max: 3.1
   require_after_goal: STOP_1
   target_goal_hint: STOP_2

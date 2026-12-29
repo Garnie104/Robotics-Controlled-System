@@ -16,6 +16,7 @@ from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 SCENARIO_FILES = {
@@ -46,6 +47,7 @@ def _launch_setup(context, *args, **kwargs):
         cfg = yaml.safe_load(f)
     sx = str(float(cfg["robot"]["start_pose"]["x"]))
     sy = str(float(cfg["robot"]["start_pose"]["y"]))
+    syaw = str(float(cfg["robot"]["start_pose"]["yaw"]))
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -73,6 +75,7 @@ def _launch_setup(context, *args, **kwargs):
             "-x", sx,
             "-y", sy,
             "-z", "0.02",
+            "-Y", syaw,
             "-timeout", "60",
         ],
         output="screen",
@@ -105,7 +108,7 @@ def _launch_setup(context, *args, **kwargs):
         parameters=[{
             "map_file": map_file,
             "results_dir": LaunchConfiguration("results_dir"),
-            "auto_exit": LaunchConfiguration("auto_exit"),
+            "auto_exit": ParameterValue(LaunchConfiguration("auto_exit"), value_type=bool),
             "use_sim_time": True,
         }],
         output="screen",
@@ -115,6 +118,7 @@ def _launch_setup(context, *args, **kwargs):
         package="rviz2",
         executable="rviz2",
         arguments=["-d", rviz_file],
+        parameters=[{"use_sim_time": True}],
         condition=IfCondition(LaunchConfiguration("rviz")),
         output="screen",
     )

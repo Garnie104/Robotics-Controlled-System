@@ -327,3 +327,303 @@ material DualArmOrchard/Label_REFILL_5ROW
     }
   }
 }
+
+material DualArmOrchard/Label_T01_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T01_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T02_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T02_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T03_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T03_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T04_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T04_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T05_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T05_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T06_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T06_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T07_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T07_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T08_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T08_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T09_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T09_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T10_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T10_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T11_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T11_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T12_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T12_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T13_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T13_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T14_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T14_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T15_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T15_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T16_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T16_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T17_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T17_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T18_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T18_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T19_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T19_5ROW.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T20_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T20_5ROW.png
+      }
+    }
+  }
+}

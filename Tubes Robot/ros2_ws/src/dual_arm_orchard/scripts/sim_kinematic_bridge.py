@@ -78,13 +78,16 @@ class SimKinematicBridge(Node):
         self.left_wheel_pos = 0.0
         self.right_wheel_pos = 0.0
 
+        stow_wrist = math.atan2(math.sin(-(1.50 + 2.78)), math.cos(-(1.50 + 2.78)))
         self.arm_names = [
             "left_shoulder_joint",
             "left_elbow_joint",
+            "left_nozzle_joint",
             "right_shoulder_joint",
             "right_elbow_joint",
+            "right_nozzle_joint",
         ]
-        self.arm_pos = [1.45, 2.40, 1.45, 2.40]
+        self.arm_pos = [1.50, 2.78, stow_wrist, 1.50, 2.78, stow_wrist]
         self.target_arm_pos = list(self.arm_pos)
 
         self.odom_pub = self.create_publisher(Odometry, "/odom", 20)
@@ -185,8 +188,8 @@ class SimKinematicBridge(Node):
         self.right_wheel_pos += (v_r / 0.11) * self.dt
 
         # Smooth first-order arm motion
-        for i in range(4):
-            self.arm_pos[i] += 0.15 * (self.target_arm_pos[i] - self.arm_pos[i])
+        for i in range(len(self.arm_pos)):
+            self.arm_pos[i] += 0.25 * (self.target_arm_pos[i] - self.arm_pos[i])
 
         now = self.get_clock().now().to_msg()
         qz = math.sin(self.yaw * 0.5)

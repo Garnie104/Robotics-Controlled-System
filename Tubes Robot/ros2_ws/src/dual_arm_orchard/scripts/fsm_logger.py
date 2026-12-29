@@ -120,7 +120,8 @@ class FSMLogger(Node):
         self.odom_trail = []
         self.last_trail_xy = None
         self.current_xy = self.start_xy
-        self.start_wall_t = None
+        self.start_sim_t = None
+        self.settle_start_t = None
         self.stop_start_t = None
         self.leg_start_t = None
         self.leg_counter = 0
@@ -130,12 +131,17 @@ class FSMLogger(Node):
         self.last_flow_t = None
         self.refill_end_t = None
         self.mission_done = False
+        self.exit_requested = False
+        self._exit_at_wall_t = None
 
         # Logs
         self.tree_logs = []
         self.nav_logs = []
         self.tank_timeline = []
         self.replan_events = []
+        self.replan_nodes_total = 0
+        self.replan_dijkstra_nodes_total = 0
+        self.failed_stops = []
         self.active_dyn_obstacles = []
 
         # Publishers & Subscribers
@@ -162,6 +168,9 @@ class FSMLogger(Node):
             f"Seq={[s['goal_id'] for s in self.schedule]}"
         )
 
+    def _now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
     def _dyn_obs_cb(self, msg: String):
         try:
             self.active_dyn_obstacles = json.loads(msg.data)
@@ -179,7 +188,7 @@ class FSMLogger(Node):
 
     def _send_nav_goal(self, goal_id: str, x: float, y: float, yaw: float, leg_type: str):
         self.leg_counter += 1
-        self.leg_start_t = time.monotonic()
+        self.leg_start_t = self._now_s()
         sx, sy = self.current_xy
         self.pending_nav_leg = {
             "leg_id": self.leg_counter,
@@ -190,11 +199,13 @@ class FSMLogger(Node):
             "goal_x": round(x, 3),
             "goal_y": round(y, 3),
             "astar_dist_m": 0.0,
+            "actual_leg_dist_m": 0.0,
             "raw_astar_dist_m": 0.0,
             "compute_time_ms": 0.0,
             "nodes_expanded": 0,
             "replanned": False,
             "replan_compute_ms": 0.0,
+            "status": "MOVING",
         }
         ps = PoseStamped()
         ps.header.stamp = self.get_clock().now().to_msg()
@@ -218,11 +229,16 @@ class FSMLogger(Node):
             self.pending_nav_leg["nodes_expanded"] = data.get("nodes_expanded", 0)
             self.pending_nav_leg["replanned"] = False
         elif st == "REPLANNED":
+            replan_nodes = int(data.get("nodes_expanded", 0))
+            replan_dij_nodes = int(data.get("dijkstra_nodes_expanded", 0))
+            self.replan_nodes_total += replan_nodes
+            self.replan_dijkstra_nodes_total += replan_dij_nodes
             self.replan_events.append({
                 "goal_id": data.get("goal_id", ""),
                 "compute_time_ms": data.get("compute_time_ms", 0.0),
                 "new_length_m": data.get("path_length_m", 0.0),
-                "nodes_expanded": data.get("nodes_expanded", 0),
+                "nodes_expanded": replan_nodes,
+                "dijkstra_nodes_expanded": replan_dij_nodes,
                 "trigger_xy": data.get("trigger_xy", [self.current_xy[0], self.current_xy[1]]),
                 "old_path": data.get("old_path", []),
                 "new_path": data.get("new_path", []),
@@ -238,14 +254,18 @@ class FSMLogger(Node):
             )
         elif st == "ARRIVED":
             if self.pending_nav_leg is not None:
-                travel_s = time.monotonic() - self.leg_start_t
+                travel_s = self._now_s() - self.leg_start_t
                 self.pending_nav_leg["travel_time_s"] = round(travel_s, 3)
+                self.pending_nav_leg["actual_leg_dist_m"] = round(
+                    float(data.get("actual_leg_dist_m", self.pending_nav_leg.get("astar_dist_m", 0.0))), 3
+                )
+                self.pending_nav_leg["status"] = "ARRIVED"
                 self.nav_logs.append(self.pending_nav_leg)
                 self.pending_nav_leg = None
 
             if self.state == "NAV_TO_REFILL":
                 self.state = "REFILLING"
-                self.refill_end_t = time.monotonic() + 1.5
+                self.refill_end_t = self._now_s() + 1.5
                 self.get_logger().info("Arrived at Refill Silo. Refilling 60 L tank...")
             elif self.state == "NAV_TO_TREE":
                 self.state = "ARM_DEPLOY"
@@ -260,7 +280,18 @@ class FSMLogger(Node):
                 cmd.data = json.dumps({"cmd": "DEPLOY_SPRAY", "tree_ids": tree_ids})
                 self.arm_cmd_pub.publish(cmd)
         elif st == "FAILED":
-            self.get_logger().error(f"Navigation failed for {data.get('goal_id')}")
+            gid = data.get("goal_id", "unknown")
+            self.get_logger().error(f"Navigation failed for {gid}; skipping stop and continuing mission.")
+            self.failed_stops.append(gid)
+            if self.pending_nav_leg is not None:
+                self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
+                self.pending_nav_leg["status"] = "FAILED"
+                self.nav_logs.append(self.pending_nav_leg)
+                self.pending_nav_leg = None
+            if self.state in ("NAV_TO_TREE", "NAV_TO_REFILL"):
+                self.stop_start_t = None
+                self.sched_idx += 1
+                self.state = "DISPATCH_NEXT"
 
     def _arm_status_cb(self, msg: String):
         data = json.loads(msg.data)
@@ -281,7 +312,7 @@ class FSMLogger(Node):
                     "valve_open": True,
                     "tail_rem_s": 0.0,
                 })
-            self.last_flow_t = time.monotonic()
+            self.last_flow_t = self._now_s()
             self.state = "SPRAY_VIRTUAL"
             self.get_logger().info(
                 f"Closed-loop VRI spraying {stop['stop_id']} ({stop['required_l']:.2f} L total)..."
@@ -292,15 +323,23 @@ class FSMLogger(Node):
 
     def _fsm_tick(self):
         if self.mission_done:
+            if self.auto_exit and self._exit_at_wall_t is not None and time.monotonic() >= self._exit_at_wall_t:
+                self.exit_requested = True
             return
 
-        now = time.monotonic()
+        now = self._now_s()
         if self.state == "WAIT_READY":
-            if self.odom_ready:
-                if self.start_wall_t is None:
-                    self.start_wall_t = now
-                elif now - self.start_wall_t >= 1.5:
-                    self.start_wall_t = now
+            ready = (
+                self.odom_ready
+                and now > 0.0
+                and self.goal_pub.get_subscription_count() > 0
+                and self.arm_cmd_pub.get_subscription_count() > 0
+            )
+            if ready:
+                if self.settle_start_t is None:
+                    self.settle_start_t = now
+                elif now - self.settle_start_t >= 1.5:
+                    self.start_sim_t = now
                     self.tank_timeline.append((0.0, self.tank_l, "START"))
                     self.state = "DISPATCH_NEXT"
             return
@@ -311,6 +350,22 @@ class FSMLogger(Node):
                 return
 
             item = self.schedule[self.sched_idx]
+            if item["type"] == "STOP":
+                stop = self.stops[item["stop_idx"]]
+                if self.tank_l < stop["required_l"] + 0.35:
+                    self.get_logger().warn(
+                        f"Tank safety check: {self.tank_l:.2f} L < {stop['required_l'] + 0.35:.2f} L needed for "
+                        f"{stop['stop_id']}; inserting runtime REFILL trip."
+                    )
+                    self.schedule.insert(self.sched_idx, {
+                        "type": "REFILL",
+                        "goal_id": "REFILL_STATION",
+                        "x": self.refill_xy[0],
+                        "y": self.refill_xy[1],
+                        "yaw": math.pi / 2.0,
+                    })
+                    item = self.schedule[self.sched_idx]
+
             if self.stop_start_t is None:
                 self.stop_start_t = now
 
@@ -337,15 +392,18 @@ class FSMLogger(Node):
         if self.state == "REFILLING":
             if now >= self.refill_end_t:
                 self.tank_l = self.tank_capacity_l
-                elapsed = now - self.start_wall_t
+                elapsed = now - self.start_sim_t
                 self.tank_timeline.append((round(elapsed, 2), self.tank_l, "REFILL"))
                 self.get_logger().info(f"Tank refilled to {self.tank_l:.1f} L.")
+                self.stop_start_t = None
                 self.sched_idx += 1
                 self.state = "DISPATCH_NEXT"
             return
 
         if self.state == "SPRAY_VIRTUAL":
-            dt = max(0.01, min(0.15, now - self.last_flow_t))
+            dt = max(0.0, min(0.15, now - self.last_flow_t))
+            if dt <= 0.0:
+                return
             self.last_flow_t = now
 
             any_active = False
@@ -401,6 +459,7 @@ class FSMLogger(Node):
                         "theta1_deg": arm_r.get("theta1_deg", 0.0),
                         "theta2_deg": arm_r.get("theta2_deg", 0.0),
                         "manipulability_w": arm_r.get("manipulability_w", 0.0),
+                        "wrist_tilt_deg": arm_r.get("wrist_tilt_deg", 0.0),
                         "nozzle_error_cm": arm_r.get("nozzle_error_cm", 0.0),
                         "spray_footprint_r_cm": arm_r.get("spray_footprint_r_cm", 0.0),
                         "trunk_clearance_m": arm_r.get("trunk_clearance_m", 0.0),
@@ -408,7 +467,7 @@ class FSMLogger(Node):
                     })
 
                 self.tank_timeline.append(
-                    (round(now - self.start_wall_t, 2), self.tank_l, stop["stop_id"])
+                    (round(now - self.start_sim_t, 2), self.tank_l, stop["stop_id"])
                 )
                 self.stop_start_t = None
                 self.state = "STOW_ARMS"
@@ -419,7 +478,7 @@ class FSMLogger(Node):
 
     def _finalize_mission(self):
         self.mission_done = True
-        total_time_s = round(time.monotonic() - self.start_wall_t, 2)
+        total_time_s = round(self._now_s() - (self.start_sim_t if self.start_sim_t is not None else self._now_s()), 2)
 
         tree_csv = os.path.join(self.results_dir, "telemetry_trees.csv")
         if self.tree_logs:
@@ -445,16 +504,29 @@ class FSMLogger(Node):
         max_compute_ms = float(np.max([l["compute_time_ms"] for l in self.nav_logs])) if self.nav_logs else 0.0
         avg_nozzle_err_cm = float(np.mean([r["nozzle_error_cm"] for r in self.tree_logs])) if self.tree_logs else 0.0
         max_nozzle_err_cm = float(np.max([r["nozzle_error_cm"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        max_wrist_tilt_deg = float(np.max([r.get("wrist_tilt_deg", 0.0) for r in self.tree_logs])) if self.tree_logs else 0.0
         min_clearance_m = float(np.min([r["trunk_clearance_m"] for r in self.tree_logs])) if self.tree_logs else 0.0
-        avg_op_time_s = float(np.mean([r["operation_time_s"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        avg_op_time_s = round(total_time_s / float(len(self.tree_logs)), 3) if self.tree_logs else 0.0
         max_dose_err_pct = float(np.max([r["dose_error_pct"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        max_actual_dose_l = float(np.max([r["actual_dose_l"] for r in self.tree_logs])) if self.tree_logs else 0.0
         total_water_l = sum(r["actual_dose_l"] for r in self.tree_logs)
-        refill_trips = sum(1 for l in self.nav_logs if l["leg_type"] == "REFILL")
+        refill_trips = sum(1 for l in self.nav_logs if l["leg_type"] == "REFILL" and l.get("status") != "FAILED")
         replan_count = len(self.replan_events)
         avg_replan_ms = float(np.mean([e["compute_time_ms"] for e in self.replan_events])) if self.replan_events else 0.0
         astar_nodes = self.route_plan.get("total_astar_nodes_expanded", 0)
         dij_nodes = self.route_plan.get("total_dijkstra_nodes_expanded", 0)
         node_red_pct = round((dij_nodes - astar_nodes) / max(dij_nodes, 1) * 100.0, 2) if dij_nodes else 0.0
+        static_opt_m = self.route_plan.get("global_optimal_astar_m", 0.0)
+        local_fixed_m = self.route_plan.get("local_fixed_astar_m", 0.0)
+        naive_sweep_m = self.route_plan.get("naive_fixed_sweep_m", 0.0)
+        savings_vs_naive = (
+            round((naive_sweep_m - total_actual_trail_m) / naive_sweep_m * 100.0, 2)
+            if naive_sweep_m > 1e-6 else 0.0
+        )
+        savings_vs_local_static = (
+            round((local_fixed_m - static_opt_m) / local_fixed_m * 100.0, 2)
+            if local_fixed_m > 1e-6 and math.isfinite(static_opt_m) else 0.0
+        )
 
         summary = {
             "scenario_name": self.scenario_name,
@@ -464,23 +536,17 @@ class FSMLogger(Node):
             "active_trees": len(self.tree_logs),
             "skipped_trees": len(self.skipped_trees),
             "active_stops": len(self.stops),
+            "failed_stops_count": len(self.failed_stops),
             "total_mission_time_s": total_time_s,
             "avg_operation_time_per_tree_s": round(avg_op_time_s, 3),
+            "global_optimal_static_astar_m": round(static_opt_m, 3) if math.isfinite(static_opt_m) else 0.0,
             "global_capacitated_astar_m": round(total_astar_m, 3),
             "total_actual_trail_m": round(total_actual_trail_m, 3),
             "raw_grid_astar_m": round(total_raw_astar_m, 3),
-            "local_fixed_astar_m": self.route_plan["local_fixed_astar_m"],
-            "naive_fixed_sweep_m": self.route_plan["naive_fixed_sweep_m"],
-            "savings_vs_naive_pct": round(
-                (self.route_plan["naive_fixed_sweep_m"] - total_actual_trail_m)
-                / max(self.route_plan["naive_fixed_sweep_m"], 1e-6) * 100.0,
-                2,
-            ),
-            "savings_vs_local_pct": round(
-                (self.route_plan["local_fixed_astar_m"] - total_actual_trail_m)
-                / max(self.route_plan["local_fixed_astar_m"], 1e-6) * 100.0,
-                2,
-            ),
+            "local_fixed_astar_m": local_fixed_m,
+            "naive_fixed_sweep_m": naive_sweep_m,
+            "savings_vs_naive_pct": savings_vs_naive,
+            "savings_vs_local_pct": savings_vs_local_static,
             "avg_astar_leg_compute_ms": round(avg_compute_ms, 3),
             "max_astar_leg_compute_ms": round(max_compute_ms, 3),
             "optimizer_dp_compute_ms": self.route_plan["optimizer_compute_ms"],
@@ -488,13 +554,17 @@ class FSMLogger(Node):
             "total_dijkstra_nodes_expanded": dij_nodes,
             "astar_vs_dijkstra_node_reduction_pct": node_red_pct,
             "replan_count": replan_count,
+            "replan_nodes_expanded_total": self.replan_nodes_total,
+            "replan_dijkstra_nodes_expanded_total": self.replan_dijkstra_nodes_total,
             "avg_replan_compute_ms": round(avg_replan_ms, 3),
             "projected_100m_orchard_distance_m": round(total_actual_trail_m * self.scale_100m, 2),
             "projected_100m_orchard_time_min": round((total_time_s * self.scale_100m) / 60.0, 2),
             "avg_nozzle_error_cm": round(avg_nozzle_err_cm, 3),
             "max_nozzle_error_cm": round(max_nozzle_err_cm, 3),
+            "max_wrist_tilt_deg": round(max_wrist_tilt_deg, 2),
             "min_trunk_dry_clearance_m": round(min_clearance_m, 3),
             "total_water_delivered_l": round(total_water_l, 2),
+            "max_actual_dose_l": round(max_actual_dose_l, 3),
             "max_dose_error_pct": round(max_dose_err_pct, 3),
             "refill_trips_completed": refill_trips,
         }
@@ -507,15 +577,15 @@ class FSMLogger(Node):
 
         self.get_logger().info(
             f"MISSION COMPLETE in {total_time_s:.1f} s | "
-            f"Global A*={total_astar_m:.2f} m (vs Local={summary['local_fixed_astar_m']:.2f} m, "
-            f"Naive={summary['naive_fixed_sweep_m']:.2f} m) | "
+            f"Trail={total_actual_trail_m:.2f} m (Static A*={static_opt_m:.2f} m, Local={local_fixed_m:.2f} m, "
+            f"Naive={naive_sweep_m:.2f} m) | "
             f"Avg op={avg_op_time_s:.2f} s/tree | A* max={max_compute_ms:.2f} ms | "
-            f"IK max err={max_nozzle_err_cm:.2f} cm | Dose max err={max_dose_err_pct:.2f}% | "
-            f"Refills={refill_trips}"
+            f"IK max err={max_nozzle_err_cm:.2f} cm | Wrist max tilt={max_wrist_tilt_deg:.2f} deg | "
+            f"Dose max err={max_dose_err_pct:.2f}% | Refills={refill_trips} | Replans={replan_count}"
         )
 
         if self.auto_exit:
-            self.create_timer(1.0, lambda: rclpy.shutdown())
+            self._exit_at_wall_t = time.monotonic() + 1.0
 
     def _generate_plots(self, summary):
         arena_w = float(self.cfg["arena"]["width"])
@@ -657,7 +727,7 @@ class FSMLogger(Node):
         fig.savefig(os.path.join(self.results_dir, "fig_1_orchard_astar_trajectory.png"), bbox_inches="tight")
         plt.close(fig)
 
-        # Figure 2: 3-Way Routing Benchmark & Compute Time (with replan events highlighted)
+        # Figure 2: 3-Way Routing Benchmark & Compute Time (with replan compute stacked)
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), dpi=300)
         methods = ["Naive Fixed\nSweep", "Local Fixed\nOrder A*", f"Aktual A*\n({self.scenario_name})"]
         dists = [
@@ -665,23 +735,38 @@ class FSMLogger(Node):
             summary["local_fixed_astar_m"],
             summary["total_actual_trail_m"],
         ]
+        max_d = max(dists) if max(dists) > 0.0 else 1.0
         bars = ax1.bar(methods, dists, color=["#8c96a5", "#4c72b0", "#2ca02c"], edgecolor="black", linewidth=0.7)
         for b, d in zip(bars, dists):
-            ax1.text(b.get_x() + b.get_width() * 0.5, d + max(dists) * 0.015, f"{d:.2f} m", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+            ax1.text(b.get_x() + b.get_width() * 0.5, d + max_d * 0.015, f"{d:.2f} m", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
         ax1.set_title(f"Perbandingan Total Lintasan ({n_corr} Koridor{cross_txt})")
         ax1.set_ylabel("Total Jarak Tempuh (m)")
-        ax1.set_ylim(0, max(dists) * 1.18)
+        ax1.set_ylim(0, max_d * 1.18)
         ax1.grid(axis="y", linestyle=":", alpha=0.5)
 
-        legs = [f"L{l['leg_id']}" for l in self.nav_logs]
-        comp_ms = [l["compute_time_ms"] for l in self.nav_logs]
-        bar_cols = ["#ff7f0e" if l.get("replanned") else "#4c72b0" for l in self.nav_logs]
-        ax2.bar(legs, comp_ms, color=bar_cols, edgecolor="black", linewidth=0.6)
-        ax2.axhline(50.0, color="red", linestyle="--", linewidth=1.2, label="Target Batas (< 50 ms)")
-        ax2.set_title("Waktu Komputasi A* per Segmen (Oranye = Ada Replan)")
+        if self.nav_logs:
+            legs = [f"L{l['leg_id']}" for l in self.nav_logs]
+            comp_ms = [float(l["compute_time_ms"]) for l in self.nav_logs]
+            replan_ms = [float(l.get("replan_compute_ms", 0.0)) for l in self.nav_logs]
+            total_ms = [c + r for c, r in zip(comp_ms, replan_ms)]
+            ax2.bar(legs, comp_ms, color="#4c72b0", edgecolor="black", linewidth=0.6, label="A* Awal per Segmen")
+            if any(r > 0.0 for r in replan_ms):
+                ax2.bar(legs, replan_ms, bottom=comp_ms, color="#ff7f0e", edgecolor="black", linewidth=0.6, label="Akumulasi Replan LiDAR")
+            ymax2 = max(2.2, max(total_ms) * 1.38)
+            ax2.set_ylim(0, ymax2)
+            ax2.text(
+                0.98, 0.94,
+                f"Target Batas: < 50 ms\nMaks Aktual: {max(total_ms):.2f} ms",
+                transform=ax2.transAxes, ha="right", va="top", fontsize=7.8, fontweight="bold",
+                color="#b71c1c",
+                bbox=dict(boxstyle="round,pad=0.35", facecolor="#fff5f5", edgecolor="#d32f2f", linewidth=0.9),
+            )
+            ax2.legend(loc="upper left", fontsize=7.5)
+        else:
+            ax2.text(0.5, 0.5, "Tidak ada segmen navigasi\n(0 target aktif)", ha="center", va="center", transform=ax2.transAxes, fontsize=9)
+            ax2.set_ylim(0, 5.0)
+        ax2.set_title("Waktu Komputasi A* per Segmen (termasuk Replan)")
         ax2.set_ylabel("Waktu Komputasi (ms)")
-        ax2.set_ylim(0, max(2.0, max(comp_ms) * 2.0) if comp_ms else 5.0)
-        ax2.legend(fontsize=8)
         ax2.grid(axis="y", linestyle=":", alpha=0.5)
 
         fig.tight_layout()
@@ -689,55 +774,74 @@ class FSMLogger(Node):
         plt.close(fig)
 
         # Figure 3: IK Nozzle Error & Trunk Dry Clearance (Root-Zone Precision)
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.3), dpi=300)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), dpi=300)
         by_id = sorted(self.tree_logs, key=lambda r: r["tree_id"])
-        tids = [r["tree_id"] for r in by_id]
-        errs = [r["nozzle_error_cm"] for r in by_id]
-        clrs = [r["trunk_clearance_m"] * 100.0 for r in by_id]
-        colors_h = ["#4c72b0" if r["height_m"] == 0.8 else ("#55a868" if r["height_m"] == 1.0 else "#c44e52") for r in by_id]
+        if by_id:
+            tids = [r["tree_id"] for r in by_id]
+            errs = [r["nozzle_error_cm"] for r in by_id]
+            clrs = [r["trunk_clearance_m"] * 100.0 for r in by_id]
+            colors_h = ["#4c72b0" if r["height_m"] == 0.8 else ("#55a868" if r["height_m"] == 1.0 else "#c44e52") for r in by_id]
 
-        ax1.bar(tids, errs, color=colors_h, edgecolor="black", linewidth=0.6)
-        ax1.axhline(3.0, color="red", linestyle="--", linewidth=1.2, label="Target Galat Maks (3,0 cm)")
+            ax1.bar(tids, errs, color=colors_h, edgecolor="black", linewidth=0.6)
+            ax1.axhline(3.0, color="red", linestyle="--", linewidth=1.2, label="Target Galat Maks (3,0 cm)")
+            ax1.set_ylim(0, max(3.6, max(errs) * 1.28))
+            ax1.tick_params(axis="x", rotation=45)
+            ax1.legend(loc="upper right", fontsize=7.5)
+
+            ax2.bar(tids, clrs, color=colors_h, edgecolor="black", linewidth=0.6)
+            ax2.axhline(30.0, color="green", linestyle="--", linewidth=1.2, label="Batas Kering Batang Min (30 cm)")
+            ax2.set_ylim(0, max(68.0, max(clrs) * 1.28))
+            ax2.tick_params(axis="x", rotation=45)
+            ax2.legend(loc="upper right", fontsize=7.5)
+
+            # Shared legend for tree heights below title
+            h_handles = [
+                patches.Patch(facecolor="#4c72b0", edgecolor="black", label="H = 0,8 m"),
+                patches.Patch(facecolor="#55a868", edgecolor="black", label="H = 1,0 m"),
+                patches.Patch(facecolor="#c44e52", edgecolor="black", label="H = 1,2 m"),
+            ]
+            fig.legend(handles=h_handles, loc="upper center", bbox_to_anchor=(0.5, 1.02), ncol=3, fontsize=8, frameon=True)
+        else:
+            ax1.text(0.5, 0.5, "Tidak ada pohon target aktif", ha="center", va="center", transform=ax1.transAxes, fontsize=9)
+            ax2.text(0.5, 0.5, "Tidak ada pohon target aktif", ha="center", va="center", transform=ax2.transAxes, fontsize=9)
         ax1.set_title("Galat Posisi Ujung Nozzle ke Zona Akar")
         ax1.set_ylabel("Galat Posisi (cm)")
-        ax1.set_ylim(0, max(3.4, max(errs) * 1.25))
-        ax1.tick_params(axis="x", rotation=45)
-        ax1.legend(fontsize=8)
         ax1.grid(axis="y", linestyle=":", alpha=0.5)
-
-        ax2.bar(tids, clrs, color=colors_h, edgecolor="black", linewidth=0.6)
-        ax2.axhline(30.0, color="green", linestyle="--", linewidth=1.2, label="Batas Kering Batang Min (30 cm)")
         ax2.set_title("Jarak Kering Footprint Semprot ke Batang")
         ax2.set_ylabel("Jarak Aman Batang (cm)")
-        ax2.tick_params(axis="x", rotation=45)
-        ax2.legend(fontsize=8)
         ax2.grid(axis="y", linestyle=":", alpha=0.5)
 
-        fig.tight_layout()
-        fig.savefig(os.path.join(self.results_dir, "fig_3_ik_rootzone_accuracy.png"))
+        fig.tight_layout(rect=[0, 0, 1, 0.94])
+        fig.savefig(os.path.join(self.results_dir, "fig_3_ik_rootzone_accuracy.png"), bbox_inches="tight")
         plt.close(fig)
 
         # Figure 4: Agronomic VRI Target vs Delivered Dose & Tank Profile + Operation Rate
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), dpi=300)
-        x_idx = np.arange(len(by_id))
-        w_bar = 0.38
-        tgt_d = [r["target_dose_l"] for r in by_id]
-        act_d = [r["actual_dose_l"] for r in by_id]
-        ax1.bar(x_idx - w_bar * 0.5, tgt_d, w_bar, label="Kebutuhan Agronomis (L)", color="#7da7d9", edgecolor="black", linewidth=0.5)
-        ax1.bar(x_idx + w_bar * 0.5, act_d, w_bar, label="Aktual Katup Solenoid (L)", color="#1f77b4", edgecolor="black", linewidth=0.5)
-        ax1.set_xticks(x_idx)
-        ax1.set_xticklabels(tids, rotation=45)
+        if by_id:
+            x_idx = np.arange(len(by_id))
+            w_bar = 0.38
+            tgt_d = [r["target_dose_l"] for r in by_id]
+            act_d = [r["actual_dose_l"] for r in by_id]
+            ax1.bar(x_idx - w_bar * 0.5, tgt_d, w_bar, label="Kebutuhan Agronomis (L)", color="#7da7d9", edgecolor="black", linewidth=0.5)
+            ax1.bar(x_idx + w_bar * 0.5, act_d, w_bar, label="Aktual Katup Solenoid (L)", color="#1f77b4", edgecolor="black", linewidth=0.5)
+            ax1.axhline(15.0, color="red", linestyle=":", linewidth=1.0, label="Batas Atas 15 L")
+            ax1.set_xticks(x_idx)
+            ax1.set_xticklabels(tids, rotation=45)
+            ax1.set_ylim(0, max(17.5, max(act_d) * 1.18))
+            ax1.legend(fontsize=7.5)
+        else:
+            ax1.text(0.5, 0.5, "Tidak ada pohon disiram\n(semua lembap)", ha="center", va="center", transform=ax1.transAxes, fontsize=9)
         ax1.set_title("Dosis VRI Zona Akar (Target vs Aktual Katup)")
         ax1.set_ylabel("Volume Air (Liter)")
-        ax1.set_ylim(0, 18.0)
-        ax1.legend(fontsize=8)
         ax1.grid(axis="y", linestyle=":", alpha=0.5)
 
-        ts = [p[0] for p in self.tank_timeline]
-        vols = [p[1] for p in self.tank_timeline]
-        ax2.plot(ts, vols, marker="o", color="#1f77b4", linewidth=2.0, label="Volume Tangki 60 L")
+        if self.tank_timeline:
+            ts = [p[0] for p in self.tank_timeline]
+            vols = [p[1] for p in self.tank_timeline]
+            ax2.plot(ts, vols, marker="o", color="#1f77b4", linewidth=2.0, label="Volume Tangki 60 L")
+            ax2.legend(fontsize=8)
         avg_op = summary["avg_operation_time_per_tree_s"]
-        status_tag = "≤ 24 s" if avg_op <= 24.0 else "> 24 s (detour)"
+        status_tag = "≤ 24 s" if avg_op <= 24.0 else ("> 24 s (detour)" if summary.get("replan_count", 0) > 0 else "> 24 s")
         ax2.set_title(
             f"Profil Tangki & Refill\n(Rata-rata: {avg_op:.2f} s/pohon, {status_tag})",
             fontsize=10.0,
@@ -745,7 +849,6 @@ class FSMLogger(Node):
         ax2.set_xlabel("Waktu Simulasi (detik)")
         ax2.set_ylabel("Sisa Air Tangki (Liter)")
         ax2.set_ylim(0, self.tank_capacity_l + 6)
-        ax2.legend(fontsize=8)
         ax2.grid(True, linestyle=":", alpha=0.5)
 
         fig.tight_layout()
@@ -991,7 +1094,8 @@ def main(args=None):
     rclpy.init(args=args)
     node = FSMLogger()
     try:
-        rclpy.spin(node)
+        while rclpy.ok() and not node.exit_requested:
+            rclpy.spin_once(node, timeout_sec=0.1)
     except KeyboardInterrupt:
         pass
     finally:

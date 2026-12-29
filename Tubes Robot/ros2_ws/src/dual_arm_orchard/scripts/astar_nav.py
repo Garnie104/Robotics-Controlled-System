@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
 Node Navigasi A* (Orthogonal Road-Centered 0.25m C-space)
-& Zero-Spin Road-Following State Machine Controller (ROTATE_TO_WP -> DRIVE_STRAIGHT -> ALIGN_GOAL_YAW).
+& Zero-Spin Road-Following State Machine Controller
+(ROTATE_TO_WP -> DRIVE_STRAIGHT -> ALIGN_GOAL_YAW + RECOVER_BACK Emergency Brake).
+Uses ROS 2 simulation clock and genuine 2D LiDAR (/scan) obstacle detection.
 """
 
 import json
 import math
 import os
-import time
 
 import yaml
 import rclpy
@@ -71,6 +72,10 @@ class AStarNavigator(Node):
         # Genuine 2D LiDAR detection state (NEVER subscribes to /dynamic_obstacles!)
         self.hit_counts = {}
         self.replan_cooldown_until = 0.0
+        self.replan_fail_count = 0
+        self.recover_start_xy = None
+        self.recover_start_t = 0.0
+        self.recover_target_dist = 0.40
         self.current_leg_dist_traveled = 0.0
         self.last_odom_xy = None
 
@@ -80,8 +85,12 @@ class AStarNavigator(Node):
 
         self.ctrl_timer = self.create_timer(0.05, self._control_loop)  # 20 Hz
         self.get_logger().info(
-            f"astar_nav ready ({self.grid.cols}x{self.grid.rows} orthogonal road C-space @ {self.grid.res} m/cell, LiDAR /scan replanning ON)."
+            f"astar_nav ready ({self.grid.cols}x{self.grid.rows} orthogonal road C-space @ {self.grid.res} m/cell, "
+            f"LiDAR /scan replanning + emergency brake ON)."
         )
+
+    def _now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
     def _odom_cb(self, msg: Odometry):
         nx = msg.pose.pose.position.x
@@ -98,30 +107,68 @@ class AStarNavigator(Node):
         if not self.pose_received or self.nav_state != "MOVING" or self.active_goal is None:
             return
 
+        now = self._now_s()
+        if now < self.replan_cooldown_until - 10.0:
+            self.replan_cooldown_until = 0.0
+
         lx = self.x + 0.34 * math.cos(self.yaw)
         ly = self.y + 0.34 * math.sin(self.yaw)
+        protect_cell = self.grid.world_to_grid(self.x, self.y)
         new_blocked = False
+        front_road_min_r = float("inf")
+        front_road_hit_xy = None
 
         angle = msg.angle_min
         for r in msg.ranges:
-            if math.isfinite(r) and 0.30 <= r <= 3.10 and abs(angle) <= 1.35:
+            if math.isfinite(r) and 0.22 <= r <= 3.10 and abs(angle) <= 1.35:
                 aw = self.yaw + angle
                 hx = lx + r * math.cos(aw)
                 hy = ly + r * math.sin(aw)
-                # Ignore self-hits near chassis/arms (keep >= 0.72 so inflation_r=0.52 never traps robot's own cell)
-                if math.hypot(hx - self.x, hy - self.y) >= 0.72 and self.grid.is_on_static_road(hx, hy):
+                dist_from_robot = math.hypot(hx - self.x, hy - self.y)
+                # Robot front bumper is ~0.40 m; keep all external road hits >= 0.46 m
+                if dist_from_robot >= 0.46 and self.grid.is_on_detectable_road(hx, hy, static_margin=0.14):
+                    if abs(angle) <= 0.65 and r < front_road_min_r:
+                        front_road_min_r = r
+                        front_road_hit_xy = (hx, hy)
+
                     cell = self.grid.world_to_grid(hx, hy)
                     cnt = self.hit_counts.get(cell, 0) + 1
                     self.hit_counts[cell] = cnt
-                    if cnt >= 3:
-                        if self.grid.add_dynamic_obstacle_world(hx, hy, inflation_r=0.52):
+                    # Immediate single-hit marking for close hazards; 3-hit filter for far noise immunity
+                    thresh = 1 if (dist_from_robot < 0.85 or r < 0.70) else 3
+                    if cnt >= thresh:
+                        if self.grid.add_dynamic_obstacle_world(hx, hy, inflation_r=0.52, protect_cell=protect_cell):
                             new_blocked = True
             angle += msg.angle_increment
 
         if new_blocked:
             self._publish_dynamic_blocked_cells()
 
-        if not self.grid.dynamic_cells or time.monotonic() < self.replan_cooldown_until:
+        # Reactive emergency brake & short backup when an obstacle appears immediately ahead
+        if (
+            self.drive_phase == "DRIVE_STRAIGHT"
+            and front_road_min_r < 0.65
+            and front_road_hit_xy is not None
+        ):
+            self._stop_robot()
+            if self.grid.add_dynamic_obstacle_world(
+                front_road_hit_xy[0], front_road_hit_xy[1], inflation_r=0.52, protect_cell=protect_cell
+            ):
+                self._publish_dynamic_blocked_cells()
+            self.drive_phase = "RECOVER_BACK"
+            self.recover_start_xy = (self.x, self.y)
+            self.recover_start_t = now
+            self.recover_target_dist = 0.40
+            self.get_logger().warn(
+                f"[EMERGENCY BRAKE] Road obstacle {front_road_min_r:.2f} m ahead! "
+                f"Backing up {self.recover_target_dist:.2f} m before A* replan."
+            )
+            return
+
+        if self.drive_phase in ("RECOVER_BACK", "WAIT_REPLAN"):
+            return
+
+        if not self.grid.dynamic_cells or now < self.replan_cooldown_until:
             return
 
         # Check if remaining active path is blocked by any newly discovered cell
@@ -139,6 +186,7 @@ class AStarNavigator(Node):
     def _replan_active_goal(self):
         if self.active_goal is None:
             return
+        now = self._now_s()
         self._stop_robot()
         gid = self.active_goal["id"]
         gx = self.active_goal["x"]
@@ -146,18 +194,35 @@ class AStarNavigator(Node):
         old_pts = [(self.x, self.y)] + list(self.waypoints[self.wp_idx:])
         self._publish_path_on(self.old_path_pub, old_pts)
 
-        plan = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True)
+        plan = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True, use_heuristic=True)
         if not plan["waypoints"]:
-            self.get_logger().error(f"[REPLAN FAILED] No detour found to {gid} ({gx:.2f}, {gy:.2f})!")
-            self.replan_cooldown_until = time.monotonic() + 1.0
+            self.replan_fail_count += 1
+            self.get_logger().error(
+                f"[REPLAN FAILED #{self.replan_fail_count}/3] No detour found to {gid} ({gx:.2f}, {gy:.2f})!"
+            )
+            if self.replan_fail_count >= 3:
+                self.active_goal = None
+                self.waypoints = []
+                self.wp_idx = 0
+                self.nav_state = "IDLE"
+                self.drive_phase = "ROTATE_TO_WP"
+                self.replan_fail_count = 0
+                self._stop_robot()
+                self._publish_status("FAILED", gid, plan["compute_time_ms"], 0.0, plan["nodes_expanded"])
+            else:
+                self.drive_phase = "WAIT_REPLAN"
+                self.replan_cooldown_until = now + 0.5
             return
+
+        self.replan_fail_count = 0
+        leg_dij = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True, use_heuristic=False)
 
         self.waypoints = plan["waypoints"]
         self.wp_idx = 0
         self.drive_phase = "ROTATE_TO_WP"
         wx, wy = self.waypoints[0]
         self.seg_heading = math.atan2(wy - self.y, wx - self.x)
-        self.replan_cooldown_until = time.monotonic() + 0.5
+        self.replan_cooldown_until = now + 0.5
 
         self._publish_path(self.waypoints)
         self._publish_explored(plan.get("explored_cells", []))
@@ -171,6 +236,7 @@ class AStarNavigator(Node):
             "path_length_m": round(plan["length_m"], 3),
             "raw_path_length_m": round(plan["raw_length_m"], 3),
             "nodes_expanded": plan["nodes_expanded"],
+            "dijkstra_nodes_expanded": leg_dij["nodes_expanded"],
             "trigger_xy": [round(self.x, 3), round(self.y, 3)],
             "old_path": [[round(p[0], 3), round(p[1], 3)] for p in old_pts],
             "new_path": [[round(self.x, 3), round(self.y, 3)]] + [[round(p[0], 3), round(p[1], 3)] for p in self.waypoints],
@@ -181,7 +247,8 @@ class AStarNavigator(Node):
         self.status_pub.publish(msg)
         self.get_logger().warn(
             f"[LIVE REPLAN A*] Obstacle on road to {gid}! Detour={plan['length_m']:.2f} m, "
-            f"compute={plan['compute_time_ms']:.2f} ms, expanded={plan['nodes_expanded']} nodes."
+            f"compute={plan['compute_time_ms']:.2f} ms, expanded={plan['nodes_expanded']} nodes "
+            f"(Dijkstra={leg_dij['nodes_expanded']})."
         )
 
     def _goal_cb(self, msg: PoseStamped):
@@ -198,6 +265,13 @@ class AStarNavigator(Node):
         waypoints = plan["waypoints"]
         if not waypoints:
             self.get_logger().error(f"A* failed to find path to {goal_id} ({gx:.2f}, {gy:.2f})")
+            self.active_goal = None
+            self.waypoints = []
+            self.wp_idx = 0
+            self.nav_state = "IDLE"
+            self.drive_phase = "ROTATE_TO_WP"
+            self.replan_fail_count = 0
+            self._stop_robot()
             self._publish_status("FAILED", goal_id, plan["compute_time_ms"], 0.0, plan["nodes_expanded"])
             return
 
@@ -207,6 +281,7 @@ class AStarNavigator(Node):
         self.goal_yaw = gyaw
         self.nav_state = "MOVING"
         self.drive_phase = "ROTATE_TO_WP"
+        self.replan_fail_count = 0
         self.current_leg_dist_traveled = 0.0
         wx, wy = self.waypoints[0]
         self.seg_heading = math.atan2(wy - self.y, wx - self.x)
@@ -288,9 +363,8 @@ class AStarNavigator(Node):
         ma.markers.append(m)
         self.dyn_cells_pub.publish(ma)
 
-    def _publish_status(self, status, goal_id, compute_ms=0.0, dist_m=0.0, expanded=0, raw_dist_m=0.0):
-        msg = String()
-        msg.data = json.dumps({
+    def _publish_status(self, status, goal_id, compute_ms=0.0, dist_m=0.0, expanded=0, raw_dist_m=0.0, actual_leg_dist_m=None):
+        payload = {
             "status": status,
             "goal_id": goal_id,
             "compute_time_ms": round(compute_ms, 3),
@@ -300,7 +374,11 @@ class AStarNavigator(Node):
             "x": round(self.x, 4),
             "y": round(self.y, 4),
             "yaw": round(self.yaw, 4),
-        })
+        }
+        if actual_leg_dist_m is not None:
+            payload["actual_leg_dist_m"] = round(actual_leg_dist_m, 3)
+        msg = String()
+        msg.data = json.dumps(payload)
         self.status_pub.publish(msg)
 
     def _stop_robot(self):
@@ -320,7 +398,26 @@ class AStarNavigator(Node):
         if not self.pose_received or self.nav_state != "MOVING":
             return
 
+        now = self._now_s()
         twist = Twist()
+
+        if self.drive_phase == "RECOVER_BACK":
+            moved = math.hypot(self.x - self.recover_start_xy[0], self.y - self.recover_start_xy[1]) if self.recover_start_xy else 0.0
+            elapsed = now - self.recover_start_t
+            if moved >= self.recover_target_dist or elapsed >= 1.8:
+                self._stop_robot()
+                self._replan_active_goal()
+                return
+            twist.linear.x = -0.25
+            twist.angular.z = 0.0
+            self.cmd_pub.publish(twist)
+            return
+
+        if self.drive_phase == "WAIT_REPLAN":
+            self._stop_robot()
+            if now >= self.replan_cooldown_until:
+                self._replan_active_goal()
+            return
 
         if self.drive_phase == "ALIGN_GOAL_YAW" or self.wp_idx >= len(self.waypoints):
             yaw_err = normalize_angle(self.goal_yaw - self.yaw)
@@ -330,15 +427,15 @@ class AStarNavigator(Node):
                 alt_err = normalize_angle(self.goal_yaw + math.pi - self.yaw)
                 if abs(alt_err) < abs(yaw_err):
                     yaw_err = alt_err
-            if abs(yaw_err) < 0.025:
+            if abs(yaw_err) < 0.012:
                 self._stop_robot()
                 self.nav_state = "IDLE"
                 self.active_goal = None
-                self._publish_status("ARRIVED", gid)
+                self._publish_status("ARRIVED", gid, actual_leg_dist_m=self.current_leg_dist_traveled)
                 return
             omega = max(-1.1, min(1.1, 2.0 * yaw_err))
-            if abs(omega) < 0.14:
-                omega = math.copysign(0.14, yaw_err)
+            if abs(omega) < 0.10:
+                omega = math.copysign(0.10, yaw_err)
             twist.angular.z = omega
             self.cmd_pub.publish(twist)
             return
@@ -353,7 +450,7 @@ class AStarNavigator(Node):
         along_err = math.cos(self.seg_heading) * dx + math.sin(self.seg_heading) * dy
 
         if is_last:
-            if dist < 0.025 or (dist < 0.08 and along_err <= 0.015):
+            if dist < 0.015 or (dist < 0.035 and along_err <= 0.008):
                 self._advance_waypoint()
                 return
         else:
@@ -369,9 +466,9 @@ class AStarNavigator(Node):
                 self.drive_phase = "DRIVE_STRAIGHT"
             else:
                 twist.linear.x = 0.0
-                omega = max(-1.2, min(1.2, 2.1 * alpha))
-                if abs(omega) < 0.16:
-                    omega = math.copysign(0.16, alpha)
+                omega = max(-1.35, min(1.35, 2.2 * alpha))
+                if abs(omega) < 0.14:
+                    omega = math.copysign(0.14, alpha)
                 twist.angular.z = omega
                 self.cmd_pub.publish(twist)
                 return
@@ -382,10 +479,10 @@ class AStarNavigator(Node):
             self._stop_robot()
             return
 
-        if dist < 0.45:
-            v = max(0.10, min(0.72, 1.4 * dist))
+        if dist < 0.55:
+            v = max(0.06, min(0.85, 1.4 * dist))
         else:
-            v = 0.72
+            v = 0.85
         twist.linear.x = v * max(0.3, math.cos(alpha))
         twist.angular.z = max(-0.85, min(0.85, 1.8 * alpha))
         self.cmd_pub.publish(twist)

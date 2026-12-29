@@ -1,6 +1,6 @@
 # Spesifikasi Teknis, Dimensi Fisik, dan Perhitungan Matematis Simulasi ROS 2
 
-Dokumen ini merangkum arsitektur final sistem simulasi **Dual-Arm Mobile Robot** berbasis **ROS 2 Humble + Gazebo 11 + RViz2 + Python** pada `Tubes Robot/ros2_ws/src/dual_arm_orchard/`, selaras dengan acuan mutakhir di [Laporan_Akhir_Paper_Tubes.md](file:///d:/UserData/Documents/TUBES%20robot/Tubes%20Robot/Laporan_Akhir_Paper_Tubes.md) dan [RINGKASAN_TRANSISI_DAN_HANDOFF.md](file:///d:/UserData/Documents/TUBES%20robot/Dokumentasi_Proyek/RINGKASAN_TRANSISI_DAN_HANDOFF.md).
+Dokumen ini merangkum arsitektur final sistem simulasi **Dual-Arm Mobile Robot** berbasis **ROS 2 Humble + Gazebo 11 + RViz2 + Python** pada `Tubes Robot/ros2_ws/src/dual_arm_orchard/`, selaras dengan acuan mutakhir di [Laporan_Akhir_Paper_Tubes.md](../Tubes%20Robot/Laporan_Akhir_Paper_Tubes.md) dan [RINGKASAN_TRANSISI_DAN_HANDOFF.md](RINGKASAN_TRANSISI_DAN_HANDOFF.md).
 
 ---
 
@@ -90,18 +90,23 @@ $$d_{\text{dry}} = \|\mathbf{p}_{\text{nozzle},xy} - \mathbf{p}_{\text{trunk},xy
    - Pada akhir Koridor 1, robot memilih mundur berurutan menuju `STOP_1` agar perjalanan ke `REFILL` hanya $5{,}14\text{ m}$ (alih-alih $12\text{ m}$), lalu melewati *headland* timur menuju Koridor 3 karena `obs_west_trench` memblokir *headland* barat.
 3. **Kontroler *Zero-Spin Road-Following* (`astar_nav.py`):** Mesin status `ROTATE_TO_WP` $\rightarrow$ `DRIVE_STRAIGHT` $\rightarrow$ `ALIGN_GOAL_YAW` dengan *hysteresis* sudut dan proyeksi *along-track* mencegah *overshoot* memutar di ujung segmen.
 
-### Ringkasan Perbandingan & Verifikasi Gazebo 3D (`summary_metrics.json`)
+### Ringkasan Hasil Uji Terverifikasi Gazebo 11 (`RTF = 1,00×`, 4 Skenario)
 
-| Metrik Evaluasi | Target Paper | Hasil Simulasi Gazebo 3D | Status |
-| :--- | :---: | :---: | :---: |
-| **Total Lintasan — *Naive Fixed Sweep*** | — | $130{,}36\text{ m}$ | Pembanding |
-| **Total Lintasan — *Local Fixed-Order A\**** | — | $91{,}838\text{ m}$ | Pembanding |
-| **Total Lintasan — *Global Capacitated A\**** | Terpendek bebas tabrakan | **$83{,}333\text{ m}$** (**hemat $36{,}07\%$ vs *Naive*, $9{,}26\%$ vs *Local***) | Terpenuhi |
-| **Waktu Hitung A\* per Segmen** | $< 50\text{ ms}$ | Rata-rata **$0{,}312\text{ ms}$**, maks **$1{,}504\text{ ms}$** | Terpenuhi |
-| **Proyeksi Skala Kebun $100\text{ m}$ ($\times 6{,}25$)** | — | $520{,}83\text{ m}$ dalam $15{,}13\text{ menit}$ | Terhitung |
-| **Galat Posisi Nozzle (IK 2-DoF)** | $\le 3{,}0\text{ cm}$ | Rata-rata **$1{,}239\text{ cm}$**, maks **$2{,}493\text{ cm}$** | Terpenuhi |
-| **Jarak Kering *Footprint* ke Batang** | Bebas tabrakan batang | Minimum **$34{,}8\text{ cm}$** ($0{,}348\text{ m}$) | Terpenuhi |
-| **Galat Takaran Air Virtual ($10\text{--}15\text{ L}$)** | $\pm 5\%$ | Maksimum **$1{,}31\%$** ($2\times$ *refill* otomatis) | Terpenuhi |
-| **Laju Operasi Rata-rata** | $\le 24\text{ detik/pohon}$ | **$11{,}69\text{ detik/pohon}$** (total misi $145{,}21\text{ s}$) | Terpenuhi |
+| Skenario | Pohon (Aktif/Skip) | Waktu Sim (s) | Laju (s/pohon) | Trail (m) | Hemat vs Naive | Node A\* vs Dijkstra | Galat IK Maks (cm) | *Wrist Tilt* | Galat Dosis Maks | Replan | Tabrakan |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
+| **`3row`** | 12 / 0 | 243,30 | 20,28 | 81,96 | 36,07% | 1.088 vs 2.161 (−49,65%) | 0,84 | 0,00° | 2,91% | 0 | 0 |
+| **`5row_full`** | 20 / 0 | 404,70 | 20,24 | 157,26 | 38,23% | 3.233 vs 8.031 (−59,74%) | 0,89 | 0,00° | 3,16% | 0 | 0 |
+| **`5row_selective`** | 12 / 8 | 275,40 | 22,95 | 100,46 | 42,98% | 1.965 vs 5.305 (−62,96%) | 0,75 | 0,00° | 3,16% | 0 | 0 |
+| **`5row_dynamic`** | 12 / 8 | 313,10 | 26,09* | 118,65 | 32,66% | 1.965 vs 5.305 (−62,96%) | 0,75 | 0,00° | 3,16% | 4 (0,48 ms) | 0 |
 
-Seluruh grafik hasil uji tersimpan pada `Tubes Robot/ros2_ws/src/dual_arm_orchard/results/` (`fig_1_orchard_astar_trajectory.png` s/d `fig_4_vri_water_tank_cycle.png`).
+*\*Kenaikan waktu per pohon pada `5row_dynamic` berasal dari 2 detour penuh menghindari `dyn_obs_1` dan `dyn_obs_2` lewat LiDAR 2D `/scan` (node replan: 965 A\* vs 1.955 Dijkstra).*
+
+### Spesifikasi Tambahan Pasca-Audit (29 Desember 2026)
+- **Leveling Wrist (6 Sendi URDF):** `left_nozzle_joint` & `right_nozzle_joint` tipe `revolute` menjaga sumbu semprot tegak lurus $-Z$ ($0{,}00^\circ$ deviasi).
+- **Sinkronisasi `/joint_states`:** `dual_arm_ik.py` menunggu sendi aktual tiba ($\le 0{,}020\text{ rad}$) sebelum menyemprot (`lag = 0,00–0,01 cm`) dan menghitung galat FK dari posisi aktual.
+- **Pose *Non-Crossing Stow*:** $\theta_1 = 1{,}50\text{ rad}$, $\theta_2 = 2{,}78\text{ rad}$, celah antar-ujung $18{,}65\text{ cm}$, tinggi $5\text{ cm}$ di atas tangki $60\text{ L}$.
+- **ROS 2 *Sim-Clock* & `RTF = 1,00×`:** `real_time_update_rate = 500`, `max_step_size = 0,002 s`; seluruh timer FSM, navigasi, dan katup solenoid 20 Hz memakai `self.get_clock().now()`.
+- **LiDAR *Road-Edge* & Rem Darurat:** `is_on_detectable_road(static_margin=0.14)`, filter *self-hit* $0{,}46\text{ m}$, rem darurat $< 0{,}65\text{ m}$ + `RECOVER_BACK` $0{,}40\text{ m}$.
+- **Baseline *Naive Fixed Sweep* Bersih:** Pengali buatan `* 1.08` telah dihapus; seluruh penghematan dihitung murni.
+
+Seluruh grafik hasil uji tersimpan pada `Tubes Robot/ros2_ws/src/dual_arm_orchard/results/` (`scenarios/3row/`, `5row_full/`, `5row_selective/`, `5row_dynamic/`).

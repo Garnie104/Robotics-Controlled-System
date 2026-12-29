@@ -76,11 +76,11 @@ def build_base_5row_cfg():
         1.20: (1.56, 0.76, 0.24),
     }
     moist_dry = [
-        28.8, 28.8, 28.7, 28.9,
-        28.8, 28.6, 28.9, 28.7,
+        28.8, 28.8, 28.9, 28.9,
+        28.8, 28.9, 28.9, 28.7,
         28.9, 28.7, 28.8, 29.0,
-        28.6, 28.9, 28.7, 28.8,
-        28.9, 28.7, 28.8, 28.6,
+        28.6, 28.9, 28.9, 28.8,
+        28.9, 28.7, 28.9, 28.6,
     ]
 
     trees = []
@@ -347,7 +347,7 @@ def generate_5row_world(cfg, out_path):
         '    </gui>',
         '',
         '    <physics type="ode">',
-        '      <real_time_update_rate>1000</real_time_update_rate>',
+        '      <real_time_update_rate>500</real_time_update_rate>',
         '      <max_step_size>0.002</max_step_size>',
         '    </physics>',
         '',
@@ -434,6 +434,23 @@ def generate_5row_world(cfg, out_path):
         '',
     ])
 
+    # Perimeter walls (matching blocked_regions wall_* 1:1)
+    for reg in cfg["blocked_regions"]:
+        if not reg["name"].startswith("wall_"):
+            continue
+        cx = 0.5 * (reg["x_min"] + reg["x_max"])
+        cy = 0.5 * (reg["y_min"] + reg["y_max"])
+        sx = reg["x_max"] - reg["x_min"]
+        sy = reg["y_max"] - reg["y_min"]
+        lines.extend([
+            f'    <model name="{reg["name"]}"><static>true</static><pose>{cx:.2f} {cy:.2f} 0 0 0 0</pose><link name="link">',
+            f'      <collision name="col"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>{sx:.2f} {sy:.2f} 0.60</size></box></geometry></collision>',
+            f'      <visual name="vis"><pose>0 0 0.30 0 0 0</pose><geometry><box><size>{sx:.2f} {sy:.2f} 0.60</size></box></geometry>',
+            '        <material><ambient>0.42 0.38 0.32 1</ambient><diffuse>0.42 0.38 0.32 1</diffuse></material></visual>',
+            '    </link></model>',
+        ])
+    lines.append('')
+
     # Static Obstacles
     for reg in cfg["blocked_regions"]:
         if not reg["name"].startswith("obs_"):
@@ -469,7 +486,7 @@ def generate_5row_world(cfg, out_path):
             f'      <visual name="trunk"><pose>0 0 0 0 0 {rot}</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_trunk.stl</uri><scale>1 1 {trunk_s:.3f}</scale></mesh></geometry><material><ambient>0.42 0.26 0.12 1</ambient><diffuse>0.42 0.26 0.12 1</diffuse></material></visual>',
             f'      <visual name="canopy"><pose>0 0 {can_z:.3f} 0 0 {rot}</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_canopy.stl</uri><scale>{d:.3f} {d:.3f} {can_sz:.3f}</scale></mesh></geometry><material><ambient>0.14 0.52 0.16 1</ambient><diffuse>0.14 0.52 0.16 1</diffuse></material></visual>',
             f'      <visual name="fruits"><pose>0 0 {can_z:.3f} 0 0 {rot}</pose><geometry><mesh><uri>model://dual_arm_orchard/meshes/citrus_fruits.stl</uri><scale>{d:.3f} {d:.3f} {can_sz:.3f}</scale></mesh></geometry><material><ambient>0.68 0.85 0.15 1</ambient><diffuse>0.68 0.85 0.15 1</diffuse></material></visual>',
-            f'      <visual name="label"><pose>0 0 {lbl_z:.2f} 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_{tid}</name></script></material></visual>',
+            f'      <visual name="label"><pose>0 0 {lbl_z:.2f} 0.55 0 0</pose><geometry><box><size>0.82 0.40 0.015</size></box></geometry><material><script><uri>model://dual_arm_orchard/materials/scripts</uri><uri>model://dual_arm_orchard/materials/textures</uri><name>DualArmOrchard/Label_{tid}_5ROW</name></script></material></visual>',
             '    </link></model>',
         ])
 
@@ -493,19 +510,18 @@ def append_5row_labels(cfg):
         mat_txt = f.read()
 
     new_blocks = []
-    # Only generate missing T13..T20 so T01..T12 of 3row remain untouched
+    # Generate dedicated 5-row coordinate signboards (Label_T01_5ROW..Label_T20_5ROW)
     for t in cfg["trees"]:
         tid = t["id"]
-        mat_name = f"DualArmOrchard/Label_{tid}"
-        if mat_name in mat_txt:
-            continue
-        fname = f"label_{tid}.png"
+        mat_name = f"DualArmOrchard/Label_{tid}_5ROW"
+        fname = f"label_{tid}_5ROW.png"
         sub = f"({float(t['x']):.2f}, {float(t['y']):.2f})"
         render_signboard(os.path.join(tex_dir, fname), tid, sub, "#1b5e20", "#1b5e20")
-        new_blocks.append(
-            f"material {mat_name}\n{{\n  technique\n  {{\n    pass\n    {{\n      lighting off\n"
-            f"      texture_unit\n      {{\n        texture {fname}\n      }}\n    }}\n  }}\n}}\n"
-        )
+        if mat_name not in mat_txt:
+            new_blocks.append(
+                f"material {mat_name}\n{{\n  technique\n  {{\n    pass\n    {{\n      lighting off\n"
+                f"      texture_unit\n      {{\n        texture {fname}\n      }}\n    }}\n  }}\n}}\n"
+            )
 
     rx = float(cfg["refill_station"]["x"])
     ry = float(cfg["refill_station"]["y"])

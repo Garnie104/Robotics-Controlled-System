@@ -92,7 +92,8 @@ class OrchardGrid:
         self.dynamic_grid = [[0 for _ in range(self.cols)] for _ in range(self.rows)]
         self.dynamic_cells = set()
         self.soft_cost = [[0.0 for _ in range(self.cols)] for _ in range(self.rows)]
-        self._build_grids(cfg["blocked_regions"])
+        self.static_blocked_regions = list(cfg["blocked_regions"])
+        self._build_grids(self.static_blocked_regions)
         self.static_grid = [row[:] for row in self.grid]
 
     def _build_grids(self, blocked_regions):
@@ -151,7 +152,20 @@ class OrchardGrid:
         c, r = self.world_to_grid(wx, wy)
         return self.static_grid[r][c] == 0
 
-    def add_dynamic_obstacle_world(self, wx: float, wy: float, inflation_r: float = None) -> bool:
+    def is_on_detectable_road(self, wx: float, wy: float, static_margin: float = 0.14) -> bool:
+        """True if (wx, wy) is inside the arena and at least static_margin away from every static blocked region.
+        Filters static walls/curbs/obstacles (despite LiDAR Gaussian noise) while allowing road-edge dynamic crates.
+        """
+        if not (0.0 <= wx < self.width_m and 0.0 <= wy < self.height_m):
+            return False
+        for reg in self.static_blocked_regions:
+            dx = max(float(reg["x_min"]) - wx, 0.0, wx - float(reg["x_max"]))
+            dy = max(float(reg["y_min"]) - wy, 0.0, wy - float(reg["y_max"]))
+            if math.hypot(dx, dy) < static_margin:
+                return False
+        return True
+
+    def add_dynamic_obstacle_world(self, wx: float, wy: float, inflation_r: float = None, protect_cell=None) -> bool:
         """Mark road cells within inflation_r of a LiDAR-detected hit. Returns True if any new cell was blocked."""
         if inflation_r is None:
             inflation_r = self.inflation_r
@@ -161,6 +175,8 @@ class OrchardGrid:
         for r in range(max(0, r0 - rad_cells), min(self.rows, r0 + rad_cells + 1)):
             cy = (r + 0.5) * self.res
             for c in range(max(0, c0 - rad_cells), min(self.cols, c0 + rad_cells + 1)):
+                if protect_cell is not None and (c, r) == protect_cell:
+                    continue
                 cx = (c + 0.5) * self.res
                 if math.hypot(cx - wx, cy - wy) <= inflation_r:
                     if self.dynamic_grid[r][c] == 0:
@@ -198,19 +214,6 @@ class OrchardGrid:
                         best_d = d
                         best = (c, r)
         return best
-
-    def _line_of_sight(self, p0, p1) -> bool:
-        """Check if segment p0->p1 in world meters stays clear of inflated C-space."""
-        dist = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
-        steps = max(2, int(math.ceil(dist / (self.res * 0.35))))
-        for i in range(steps + 1):
-            t = i / float(steps)
-            x = p0[0] + t * (p1[0] - p0[0])
-            y = p0[1] + t * (p1[1] - p0[1])
-            c, r = self.world_to_grid(x, y)
-            if self.grid[r][c] == 1:
-                return False
-        return True
 
     def _smooth_los(self, pts):
         """Simplify strictly collinear intermediate points while keeping 90-deg road turns sharp."""
@@ -297,6 +300,15 @@ class OrchardGrid:
         t0 = time.perf_counter()
         start = self._nearest_free_cell(self.world_to_grid(*start_xy))
         goal = self._nearest_free_cell(self.world_to_grid(*goal_xy))
+        if start is None or goal is None:
+            return {
+                "waypoints": [],
+                "raw_length_m": 0.0,
+                "length_m": 0.0,
+                "compute_time_ms": (time.perf_counter() - t0) * 1000.0,
+                "nodes_expanded": 0,
+                "explored_cells": [],
+            }
 
         open_heap = []
         heapq.heappush(open_heap, (0.0, 0.0, start))
@@ -338,7 +350,7 @@ class OrchardGrid:
                 if tg < g_score.get(neighbor, float("inf")):
                     came_from[neighbor] = current
                     g_score[neighbor] = tg
-                    heapq.heappush(open_heap, (tg + heuristic(neighbor, goal), tg, neighbor))
+                    heapq.heappush(open_heap, (tg + heuristic(neighbor, goal), -tg, neighbor))
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if not found:
@@ -466,7 +478,6 @@ def _symmetric_stop_yaw(stop: dict, arrival_dx: float, arrival_dy: float) -> flo
     Align the robot perpendicular to the stop->tree vector (so lateral dual arms face trees cleanly),
     picking whichever of the two 180-deg symmetric orientations best matches the actual A* arrival vector.
     """
-    tree_dx = sum(float(t["x"]) - stop["x"] for t in stop["trees"]) / max(len(stop["trees"]), 1)
     tree_dy = sum(abs(float(t["y"]) - stop["y"]) for t in stop["trees"]) / max(len(stop["trees"]), 1)
     tree_abs_dx = sum(abs(float(t["x"]) - stop["x"]) for t in stop["trees"]) / max(len(stop["trees"]), 1)
     arr_yaw = math.atan2(arrival_dy, arrival_dx)
@@ -507,6 +518,12 @@ def optimize_capacitated_route(
             "total_dijkstra_nodes_expanded": 0,
         }
 
+    for s in stops:
+        if s["required_l"] > tank_cap_l + 1e-6:
+            raise ValueError(
+                f"Stop {s['stop_id']} requires {s['required_l']:.3f} L > tank capacity {tank_cap_l:.3f} L"
+            )
+
     # Node indices: 0=START, 1=REFILL, 2..n+1=stops[0..n-1]
     coords = [start_xy, refill_xy] + [(s["x"], s["y"]) for s in stops]
     m = len(coords)
@@ -525,10 +542,11 @@ def optimize_capacitated_route(
             masks_by_k[bin(mask).count("1")].append(mask)
 
         for k in range(n + 1):
-            if k > 0 and k < n:
+            if k < n:
                 for mask in masks_by_k[k]:
                     refill_states = dp.setdefault((mask, 1), [])
-                    for u in range(2, m):
+                    candidate_nodes = [0] if k == 0 else range(2, m)
+                    for u in candidate_nodes:
                         if (mask, u) not in dp:
                             continue
                         for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
@@ -628,7 +646,7 @@ def optimize_capacitated_route(
         if abs(gy - cur_xy[1]) > 0.8:
             naive_dist += abs(east_x - cur_xy[0]) + abs(gy - cur_xy[1]) + abs(east_x - gx)
         else:
-            naive_dist += abs(gx - cur_xy[0]) * 1.08 + abs(gy - cur_xy[1])
+            naive_dist += abs(gx - cur_xy[0]) + abs(gy - cur_xy[1])
         cur_xy = (gx, gy)
         tank -= req
 

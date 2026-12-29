@@ -196,7 +196,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.7
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -241,7 +241,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.6
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -376,7 +376,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.7
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
@@ -436,7 +436,7 @@ trees:
   root_radius_m: 0.76
   root_band_width_m: 0.35
   root_depth_m: 0.25
-  soil_moisture_pct: 28.8
+  soil_moisture_pct: 28.9
   target_moisture_pct: 32.0
   app_efficiency: 0.9
   nozzle_z_m: 0.24
