@@ -89,8 +89,11 @@ class OrchardGrid:
 
         self.raw_grid = [[0 for _ in range(self.cols)] for _ in range(self.rows)]
         self.grid = [[0 for _ in range(self.cols)] for _ in range(self.rows)]
+        self.dynamic_grid = [[0 for _ in range(self.cols)] for _ in range(self.rows)]
+        self.dynamic_cells = set()
         self.soft_cost = [[0.0 for _ in range(self.cols)] for _ in range(self.rows)]
         self._build_grids(cfg["blocked_regions"])
+        self.static_grid = [row[:] for row in self.grid]
 
     def _build_grids(self, blocked_regions):
         inf = self.inflation_r
@@ -135,6 +138,51 @@ class OrchardGrid:
 
     def grid_to_world(self, c: int, r: int):
         return ((c + 0.5) * self.res, (r + 0.5) * self.res)
+
+    def is_cell_blocked(self, c: int, r: int) -> bool:
+        if not (0 <= c < self.cols and 0 <= r < self.rows):
+            return True
+        return self.grid[r][c] == 1
+
+    def is_on_static_road(self, wx: float, wy: float) -> bool:
+        """True if (wx, wy) lies strictly inside a road cell free in the initial static map."""
+        if not (0.0 <= wx < self.width_m and 0.0 <= wy < self.height_m):
+            return False
+        c, r = self.world_to_grid(wx, wy)
+        return self.static_grid[r][c] == 0
+
+    def add_dynamic_obstacle_world(self, wx: float, wy: float, inflation_r: float = None) -> bool:
+        """Mark road cells within inflation_r of a LiDAR-detected hit. Returns True if any new cell was blocked."""
+        if inflation_r is None:
+            inflation_r = self.inflation_r
+        rad_cells = int(math.ceil(inflation_r / self.res)) + 1
+        c0, r0 = self.world_to_grid(wx, wy)
+        added = False
+        for r in range(max(0, r0 - rad_cells), min(self.rows, r0 + rad_cells + 1)):
+            cy = (r + 0.5) * self.res
+            for c in range(max(0, c0 - rad_cells), min(self.cols, c0 + rad_cells + 1)):
+                cx = (c + 0.5) * self.res
+                if math.hypot(cx - wx, cy - wy) <= inflation_r:
+                    if self.dynamic_grid[r][c] == 0:
+                        self.dynamic_grid[r][c] = 1
+                        self.dynamic_cells.add((c, r))
+                        if self.grid[r][c] == 0:
+                            self.grid[r][c] = 1
+                            added = True
+        return added
+
+    def is_segment_blocked(self, p0, p1) -> bool:
+        """Check whether segment p0->p1 intersects any currently blocked (static or dynamic) cell."""
+        dist = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        steps = max(2, int(math.ceil(dist / (self.res * 0.5))))
+        for i in range(steps + 1):
+            t = i / float(steps)
+            x = p0[0] + t * (p1[0] - p0[0])
+            y = p0[1] + t * (p1[1] - p0[1])
+            c, r = self.world_to_grid(x, y)
+            if self.grid[r][c] == 1:
+                return True
+        return False
 
     def _nearest_free_cell(self, cell):
         c0, r0 = cell
@@ -245,7 +293,7 @@ class OrchardGrid:
                 dist_mat[i][j] = dist_mat[j][i] = d
         return dist_mat
 
-    def plan_astar(self, start_xy, goal_xy, smooth: bool = True) -> dict:
+    def plan_astar(self, start_xy, goal_xy, smooth: bool = True, use_heuristic: bool = True) -> dict:
         t0 = time.perf_counter()
         start = self._nearest_free_cell(self.world_to_grid(*start_xy))
         goal = self._nearest_free_cell(self.world_to_grid(*goal_xy))
@@ -263,6 +311,8 @@ class OrchardGrid:
         ]
 
         def heuristic(a, b):
+            if not use_heuristic:
+                return 0.0
             return float(abs(a[0] - b[0]) + abs(a[1] - b[1]))
 
         found = False
@@ -298,6 +348,7 @@ class OrchardGrid:
                 "length_m": 0.0,
                 "compute_time_ms": elapsed_ms,
                 "nodes_expanded": nodes_expanded,
+                "explored_cells": [self.grid_to_world(c, r) for (c, r) in closed],
             }
 
         cells = []
@@ -336,17 +387,23 @@ class OrchardGrid:
             "length_m": smooth_len,
             "compute_time_ms": elapsed_ms,
             "nodes_expanded": nodes_expanded,
+            "explored_cells": [self.grid_to_world(c, r) for (c, r) in closed],
         }
 
 
 def build_stops_from_cfg(cfg: dict) -> list:
-    """Group trees by physical stopping coordinate (stop_x, stop_y) and compute VRI dose."""
+    """Group active (dry) trees by physical stopping coordinate (stop_x, stop_y) and compute VRI dose.
+    Moist trees (dose_l <= 0.05 L) are skipped so A* only routes to stops that actually need water.
+    """
     grouped = []
     seen = {}
     for t in cfg["trees"]:
         vri = compute_tree_water_requirement(t)
         t_enriched = dict(t)
         t_enriched.update(vri)
+        t_enriched["needs_water"] = (vri["dose_l"] > 0.05)
+        if not t_enriched["needs_water"]:
+            continue
         key = (round(float(t["stop_x"]), 3), round(float(t["stop_y"]), 3))
         if key not in seen:
             entry = {
@@ -427,90 +484,121 @@ def optimize_capacitated_route(
     stops: list,
     tank_cap_l: float,
     initial_tank_l: float,
+    east_x: float = 16.25,
 ) -> dict:
     """
-    Exact Global Capacitated Shortest-Path Routing via Pareto Dynamic Programming.
-    Finds the mathematically optimal stop visitation sequence AND refill timing
-    under finite tank capacity on the real C-space A* distance matrix.
-    Uses minimum cumulative service latency as a secondary tie-breaker so equal-distance
-    paths serve stops on the outbound pass instead of passing them dry.
-    Also evaluates Naive Fixed Sweep and Local Fixed-Order A* baselines.
+    Exact Global Capacitated Shortest-Path Routing via Pareto Dynamic Programming (n <= 12),
+    with a Capacitated Nearest-Neighbor fallback for larger maps (n > 12).
+    Also evaluates Naive Fixed Sweep, Local Fixed-Order A*, and A* vs Dijkstra node expansions.
     """
     t0 = time.perf_counter()
     n = len(stops)
+    if n == 0:
+        return {
+            "schedule": [],
+            "global_optimal_astar_m": 0.0,
+            "local_fixed_astar_m": 0.0,
+            "naive_fixed_sweep_m": 0.0,
+            "savings_vs_naive_pct": 0.0,
+            "savings_vs_local_pct": 0.0,
+            "optimizer_compute_ms": 0.0,
+            "local_refills": 0,
+            "total_astar_nodes_expanded": 0,
+            "total_dijkstra_nodes_expanded": 0,
+        }
+
     # Node indices: 0=START, 1=REFILL, 2..n+1=stops[0..n-1]
     coords = [start_xy, refill_xy] + [(s["x"], s["y"]) for s in stops]
     m = len(coords)
     dist_mat = grid.compute_distance_matrix(coords)
 
-    # 1) Global Capacitated DP over visited bitmask
-    # dp[(mask, node)] -> list of (tank_rem, total_dist, latency_sum, action_trace)
-    dp = {(0, 0): [(initial_tank_l, 0.0, 0.0, [])]}
+    best_dist = float("inf")
+    best_trace = []
 
-    # Bucket masks by popcount so DP flows strictly forward
-    masks_by_k = [[] for _ in range(n + 1)]
-    for mask in range(1 << n):
-        masks_by_k[bin(mask).count("1")].append(mask)
+    if n <= 12:
+        # 1) Exact Global Capacitated DP over visited bitmask
+        # dp[(mask, node)] -> list of (tank_rem, total_dist, latency_sum, action_trace)
+        dp = {(0, 0): [(initial_tank_l, 0.0, 0.0, [])]}
 
-    for k in range(n + 1):
-        # First allow optional refill transitions at current mask level (if not already at refill)
-        if k > 0 and k < n:
+        masks_by_k = [[] for _ in range(n + 1)]
+        for mask in range(1 << n):
+            masks_by_k[bin(mask).count("1")].append(mask)
+
+        for k in range(n + 1):
+            if k > 0 and k < n:
+                for mask in masks_by_k[k]:
+                    refill_states = dp.setdefault((mask, 1), [])
+                    for u in range(2, m):
+                        if (mask, u) not in dp:
+                            continue
+                        for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
+                            if tank_rem < tank_cap_l - 1e-6:
+                                _pareto_insert(
+                                    refill_states,
+                                    tank_cap_l,
+                                    d_so_far + dist_mat[u][1],
+                                    lat_so_far,
+                                    trace + [("REFILL", None)],
+                                )
+
+            if k == n:
+                break
+
             for mask in masks_by_k[k]:
-                refill_states = dp.setdefault((mask, 1), [])
-                for u in range(2, m):
+                for u in range(m):
                     if (mask, u) not in dp:
                         continue
                     for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
-                        if tank_rem < tank_cap_l - 1e-6:
-                            _pareto_insert(
-                                refill_states,
-                                tank_cap_l,
-                                d_so_far + dist_mat[u][1],
-                                lat_so_far,
-                                trace + [("REFILL", None)],
-                            )
+                        for s_idx in range(n):
+                            if mask & (1 << s_idx):
+                                continue
+                            req = stops[s_idx]["required_l"]
+                            if tank_rem + 1e-6 >= req:
+                                v_node = s_idx + 2
+                                new_mask = mask | (1 << s_idx)
+                                d_new = d_so_far + dist_mat[u][v_node]
+                                nxt = dp.setdefault((new_mask, v_node), [])
+                                _pareto_insert(
+                                    nxt,
+                                    round(tank_rem - req, 4),
+                                    d_new,
+                                    lat_so_far + d_new,
+                                    trace + [("STOP", s_idx)],
+                                )
 
-        if k == n:
-            break
-
-        # Expand to each unvisited stop
-        for mask in masks_by_k[k]:
-            for u in range(m):
-                if (mask, u) not in dp:
-                    continue
-                for tank_rem, d_so_far, lat_so_far, trace in dp[(mask, u)]:
-                    for s_idx in range(n):
-                        if mask & (1 << s_idx):
-                            continue
-                        req = stops[s_idx]["required_l"]
-                        if tank_rem + 1e-6 >= req:
-                            v_node = s_idx + 2
-                            new_mask = mask | (1 << s_idx)
-                            d_new = d_so_far + dist_mat[u][v_node]
-                            nxt = dp.setdefault((new_mask, v_node), [])
-                            _pareto_insert(
-                                nxt,
-                                round(tank_rem - req, 4),
-                                d_new,
-                                lat_so_far + d_new,
-                                trace + [("STOP", s_idx)],
-                            )
-
-    full_mask = (1 << n) - 1
-    best_key = (float("inf"), float("inf"))
-    best_dist = float("inf")
-    best_trace = []
-    for u in range(2, m):
-        for tank_rem, d_val, lat_val, trace in dp.get((full_mask, u), []):
-            key = (round(d_val, 3), lat_val)
-            if key < best_key:
-                best_key = key
-                best_dist = d_val
-                best_trace = trace
+        full_mask = (1 << n) - 1
+        best_key = (float("inf"), float("inf"))
+        for u in range(2, m):
+            for tank_rem, d_val, lat_val, trace in dp.get((full_mask, u), []):
+                key = (round(d_val, 3), lat_val)
+                if key < best_key:
+                    best_key = key
+                    best_dist = d_val
+                    best_trace = trace
+    else:
+        # Scalable greedy fallback for n > 12: Capacitated Nearest Neighbor
+        unvisited = set(range(n))
+        cur = 0
+        tank = initial_tank_l
+        best_dist = 0.0
+        while unvisited:
+            feasible = [i for i in unvisited if stops[i]["required_l"] <= tank + 1e-6]
+            if not feasible:
+                best_dist += dist_mat[cur][1]
+                best_trace.append(("REFILL", None))
+                cur = 1
+                tank = tank_cap_l
+                feasible = [i for i in unvisited if stops[i]["required_l"] <= tank + 1e-6]
+            nxt_idx = min(feasible, key=lambda i: dist_mat[cur][i + 2])
+            best_dist += dist_mat[cur][nxt_idx + 2]
+            best_trace.append(("STOP", nxt_idx))
+            cur = nxt_idx + 2
+            tank = round(tank - stops[nxt_idx]["required_l"], 4)
+            unvisited.remove(nxt_idx)
 
     opt_ms = (time.perf_counter() - t0) * 1000.0
 
-    # 2) Baseline A: Local Reactive A* on fixed stop order STOP_1..STOP_9
+    # 2) Baseline A: Local Reactive A* on fixed stop order STOP_1..STOP_n
     cur = 0
     tank = initial_tank_l
     local_fixed_dist = 0.0
@@ -526,33 +614,37 @@ def optimize_capacitated_route(
         cur = s_idx + 2
         tank -= req
 
-    # 3) Baseline B: Naive Unoptimized Corridor Sweep (full headland loops, no A* shortcuts)
+    # 3) Baseline B: Naive Unoptimized Corridor Sweep (full east headland loops, no shortcuts)
     cur_xy = start_xy
     tank = initial_tank_l
     naive_dist = 0.0
     for s in stops:
         req = s["required_l"]
         if tank + 1e-6 < req:
-            # Sweep out to far east headland (16.25) or west headland loop to refill
-            naive_dist += abs(16.25 - cur_xy[0]) + abs(refill_xy[1] - cur_xy[1]) + abs(16.25 - refill_xy[0])
+            naive_dist += abs(east_x - cur_xy[0]) + abs(refill_xy[1] - cur_xy[1]) + abs(east_x - refill_xy[0])
             cur_xy = refill_xy
             tank = tank_cap_l
         gx, gy = s["x"], s["y"]
         if abs(gy - cur_xy[1]) > 0.8:
-            # Unoptimized corridor transition loops via east headland
-            naive_dist += abs(16.25 - cur_xy[0]) + abs(gy - cur_xy[1]) + abs(16.25 - gx)
+            naive_dist += abs(east_x - cur_xy[0]) + abs(gy - cur_xy[1]) + abs(east_x - gx)
         else:
             naive_dist += abs(gx - cur_xy[0]) * 1.08 + abs(gy - cur_xy[1])
         cur_xy = (gx, gy)
         tank -= req
 
-    # Compute yaw aligned to actual A* arrival vector for each planned stop in best_trace
+    # Compute yaw aligned to actual A* arrival vector & A* vs Dijkstra node expansion totals
     planned_schedule = []
     prev_xy = start_xy
+    total_astar_nodes = 0
+    total_dijkstra_nodes = 0
     for kind, s_idx in best_trace:
+        target_xy = refill_xy if kind == "REFILL" else (stops[s_idx]["x"], stops[s_idx]["y"])
+        leg = grid.plan_astar(prev_xy, target_xy, smooth=True, use_heuristic=True)
+        leg_dij = grid.plan_astar(prev_xy, target_xy, smooth=True, use_heuristic=False)
+        total_astar_nodes += leg["nodes_expanded"]
+        total_dijkstra_nodes += leg_dij["nodes_expanded"]
+        arr_dx, arr_dy = _arrival_tangent(prev_xy, leg["waypoints"])
         if kind == "REFILL":
-            leg = grid.plan_astar(prev_xy, refill_xy, smooth=True)
-            arr_dx, arr_dy = _arrival_tangent(prev_xy, leg["waypoints"])
             refill_yaw = math.pi / 2.0 if abs(arr_dy) >= abs(arr_dx) and arr_dy >= 0 else (
                 -math.pi / 2.0 if abs(arr_dy) >= abs(arr_dx) else (0.0 if arr_dx >= 0 else math.pi)
             )
@@ -566,8 +658,6 @@ def optimize_capacitated_route(
             prev_xy = refill_xy
         else:
             s = stops[s_idx]
-            leg = grid.plan_astar(prev_xy, (s["x"], s["y"]), smooth=True)
-            arr_dx, arr_dy = _arrival_tangent(prev_xy, leg["waypoints"])
             yaw = _symmetric_stop_yaw(s, arr_dx, arr_dy)
             planned_schedule.append({
                 "type": "STOP",
@@ -577,7 +667,7 @@ def optimize_capacitated_route(
                 "y": s["y"],
                 "yaw": yaw,
             })
-            prev_xy = (s["x"], s["y"])
+            prev_xy = target_xy
 
     return {
         "schedule": planned_schedule,
@@ -588,4 +678,6 @@ def optimize_capacitated_route(
         "savings_vs_local_pct": round((local_fixed_dist - best_dist) / max(local_fixed_dist, 1e-6) * 100.0, 2),
         "optimizer_compute_ms": round(opt_ms, 3),
         "local_refills": local_refills,
+        "total_astar_nodes_expanded": total_astar_nodes,
+        "total_dijkstra_nodes_expanded": total_dijkstra_nodes,
     }

@@ -1,10 +1,12 @@
 import os
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     EmitEvent,
     IncludeLaunchDescription,
+    OpaqueFunction,
     RegisterEventHandler,
     SetEnvironmentVariable,
 )
@@ -16,40 +18,34 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def generate_launch_description():
+SCENARIO_FILES = {
+    "3row": ("orchard_map.yaml", "orchard_3corridors.world"),
+    "5row_full": ("orchard_5corridors_full.yaml", "orchard_5corridors.world"),
+    "5row_selective": ("orchard_5corridors_selective.yaml", "orchard_5corridors.world"),
+    "5row_dynamic": ("orchard_5corridors_dynamic.yaml", "orchard_5corridors.world"),
+}
+
+
+def _launch_setup(context, *args, **kwargs):
     pkg_share = get_package_share_directory("dual_arm_orchard")
     gazebo_ros_share = get_package_share_directory("gazebo_ros")
 
+    scenario = LaunchConfiguration("scenario").perform(context).strip()
+    if scenario not in SCENARIO_FILES:
+        raise ValueError(f"Unknown scenario '{scenario}'. Valid: {list(SCENARIO_FILES.keys())}")
+    map_name, world_name = SCENARIO_FILES[scenario]
+
     urdf_file = os.path.join(pkg_share, "urdf", "dual_arm_robot.urdf")
-    world_file = os.path.join(pkg_share, "worlds", "orchard_3corridors.world")
-    map_file = os.path.join(pkg_share, "config", "orchard_map.yaml")
+    world_file = os.path.join(pkg_share, "worlds", world_name)
+    map_file = os.path.join(pkg_share, "config", map_name)
     rviz_file = os.path.join(pkg_share, "config", "dual_arm_orchard.rviz")
-    default_results = os.path.join(pkg_share, "results")
 
     with open(urdf_file, "r", encoding="utf-8") as f:
         robot_desc = f.read()
-
-    gui_arg = DeclareLaunchArgument("gui", default_value="true")
-    rviz_arg = DeclareLaunchArgument("rviz", default_value="false")
-    auto_exit_arg = DeclareLaunchArgument("auto_exit", default_value="false")
-    results_arg = DeclareLaunchArgument("results_dir", default_value=default_results)
-
-    # Allow Gazebo 11 to resolve model://dual_arm_orchard/meshes/...
-    share_parent = os.path.dirname(pkg_share)
-    existing_model_path = os.environ.get("GAZEBO_MODEL_PATH", "")
-    new_model_path = f"{share_parent}:{existing_model_path}" if existing_model_path else share_parent
-    set_gazebo_model_path = SetEnvironmentVariable(
-        name="GAZEBO_MODEL_PATH",
-        value=new_model_path,
-    )
-    disable_online_model_db = SetEnvironmentVariable(
-        name="GAZEBO_MODEL_DATABASE_URI",
-        value="",
-    )
-    disable_openal = SetEnvironmentVariable(
-        name="ALSOFT_DRIVERS",
-        value="null",
-    )
+    with open(map_file, "r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    sx = str(float(cfg["robot"]["start_pose"]["x"]))
+    sy = str(float(cfg["robot"]["start_pose"]["y"]))
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -74,11 +70,18 @@ def generate_launch_description():
         arguments=[
             "-entity", "dual_arm_orchard_robot",
             "-topic", "robot_description",
-            "-x", "1.75",
-            "-y", "2.40",
+            "-x", sx,
+            "-y", sy,
             "-z", "0.02",
             "-timeout", "60",
         ],
+        output="screen",
+    )
+
+    dyn_obs_mgr = Node(
+        package="dual_arm_orchard",
+        executable="dynamic_obstacle_manager.py",
+        parameters=[{"map_file": map_file, "use_gazebo": True, "use_sim_time": True}],
         output="screen",
     )
 
@@ -124,20 +127,34 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("auto_exit")),
     )
 
-    return LaunchDescription([
-        set_gazebo_model_path,
-        disable_online_model_db,
-        disable_openal,
-        gui_arg,
-        rviz_arg,
-        auto_exit_arg,
-        results_arg,
+    return [
         gazebo,
         robot_state_publisher,
         spawn_entity,
+        dyn_obs_mgr,
         astar_nav,
         dual_arm_ik,
         fsm_logger,
         rviz2,
         shutdown_on_finish,
+    ]
+
+
+def generate_launch_description():
+    pkg_share = get_package_share_directory("dual_arm_orchard")
+    default_results = os.path.join(pkg_share, "results")
+    share_parent = os.path.dirname(pkg_share)
+    existing_model_path = os.environ.get("GAZEBO_MODEL_PATH", "")
+    new_model_path = f"{share_parent}:{existing_model_path}" if existing_model_path else share_parent
+
+    return LaunchDescription([
+        SetEnvironmentVariable(name="GAZEBO_MODEL_PATH", value=new_model_path),
+        SetEnvironmentVariable(name="GAZEBO_MODEL_DATABASE_URI", value=""),
+        SetEnvironmentVariable(name="ALSOFT_DRIVERS", value="null"),
+        DeclareLaunchArgument("scenario", default_value="3row"),
+        DeclareLaunchArgument("gui", default_value="true"),
+        DeclareLaunchArgument("rviz", default_value="false"),
+        DeclareLaunchArgument("auto_exit", default_value="false"),
+        DeclareLaunchArgument("results_dir", default_value=default_results),
+        OpaqueFunction(function=_launch_setup),
     ])

@@ -1,93 +1,95 @@
-# PROPOSAL SINGKAT TUGAS BESAR — TAHAP 1: PERENCANAAN SISTEM
-**Mata Kuliah:** Robotics and Intelligent System (CEH4C3)  
-**Program Studi:** S1 Teknik Komputer — Fakultas Teknik Elektro, Universitas Telkom  
-**Topik Pilihan:** *Shortest Path Implementation on Robotic*  
-**Judul Usulan:** Perancangan dan Simulasi 3D *Dual-Arm Mobile Robot* Berbasis ROS untuk Navigasi Jalur Terpendek A* dan Penyiraman Presisi pada Perkebunan Jeruk Limau
+# LAPORAN TAHAP 1: PERENCANAAN SISTEM & PROGRESS SIMULASI ROS 2
+**Topik:** *Shortest Path Implementation on Robotic* | **Simulasi 3D *Dual-Arm Mobile Robot* Berbasis ROS 2 (A\* & 2-DoF IK)**
 
 ---
 
-## 1. Identitas & Pembagian Peran Kelompok
+## Identitas Kelompok
 
-| No | Nama Anggota | NIM | Peran Utama |
-| :---: | :--- | :---: | :--- |
-| 1 | Rahmad Hamdi Siregar | 101032330026 | Aturan Dosis Air Virtual, Skenario Uji & Laporan |
-| 2 | Maheswara Ariq Athallah | 101032300050 | Gerak & Sudut Lengan *Dual-Arm* 2-DoF |
-| 3 | Daffa Hermansyah | 101032330090 | Pembuatan Kebun 3D & Model Robot (URDF/ROS) |
-| 4 | Muhammad Al Qarnie | 101032330043 | Alur Sistem & Rute Terpendek A* |
-| 5 | Farrel Erza Farrandi | 101032330169 | *Node* Python ROS, Pengujian & Grafik Hasil |
-
----
-
-## 2. Latar Belakang & Ide Utama
-
-Untuk topik **Shortest Path Implementation on Robotic**, kami mengambil kasus nyata dari kebun jeruk limau (*Citrus amblycarpa*) di Desa Ciberes, Subang. Lahan kebun ini seluas sekitar $3.000\text{ m}^2$ dengan 3 jalur tanaman sepanjang $\sim 100\text{ m}$ (total $500\text{--}600\text{ pohon}$). Selama ini penyiraman masih dikerjakan manual oleh 4 orang memakai ember dengan ongkos Rp400.000 sekali siram (sekitar Rp48,7 juta per tahun). Selain biayanya mahal, siraman ember membuat takaran air tiap pohon tidak sama dan sering mengenai pangkal batang. Padahal batang yang terus basah mudah terserang jamur *Phytophthora nicotianae* (busuk akar). Idealnya, satu pohon butuh **$10\text{--}15\text{ liter}$** air yang disiram ke tanah di sekitar akar pada jarak **$0{,}5\text{--}0{,}8\text{ m}$** dari batang.
-
-**Ide Utama:**  
-Kami ingin membuat simulasi robot penyiram beroda dua lengan (**Dual-Arm Mobile Robot**) menggunakan **ROS (*Robot Operating System*)** dengan pengendali **Python**. Cara kerjanya menggabungkan dua hal:
-1. **Mencari rute terpendek (Algoritma A\*):** Robot beroda (penggerak dua roda kiri-kanan / *differential drive*) berjalan melewati 3 jalur kebun tanpa menabrak halangan seperti parit atau pembatas, lalu bisa otomatis balik ke titik isi ulang air (*refill*) kalau tangki virtualnya hampir habis.
-2. **Menyiram tepat ke area akar (Dua Lengan 2-DoF):** Begitu sampai di sebelah pohon, dua lengan robot di kiri dan kanan otomatis bergerak ke arah tanah sekitar akar ($0{,}5\text{--}0{,}8\text{ m}$) dan menyesuaikan tinggi pohon ($0{,}8\text{--}1{,}2\text{ m}$) supaya air tidak mengenai batang utama.
+| No | Nama Anggota | NIM |
+| :---: | :--- | :---: |
+| 1 | Rahmad Hamdi Siregar | 101032330026 |
+| 2 | Maheswara Ariq Athallah | 101032300050 |
+| 3 | Daffa Hermansyah | 101032330090 |
+| 4 | Muhammad Al Qarnie | 101032330043 |
+| 5 | Farrel Erza Farrandi | 101032330169 |
 
 ---
 
-## 3. Bagian Sistem & Cara Kerjanya
+## 1. Latar Belakang, Ide Utama & Spesifikasi Robot
 
-Pada Tahap 1 ini kami fokus pada konsep kerjanya dulu agar mudah dipahami. Secara garis besar, simulasi kami dibagi menjadi lima bagian:
+Pada perkebunan buah berjalur lurus panjang seperti kebun jeruk limau, penyiraman manual sulit menjaga konsistensi takaran air tiap pohon dan berisiko mengenai pangkal batang. Penggunaan pipa atau selang panjang juga rentan mengalami penurunan tekanan air serta mengganggu akses lorong kebun. Oleh karena itu, kami merancang simulasi robot penyiram tanaman otomatis berbasis **ROS 2 Humble** (Gazebo 11 dan RViz2) untuk kebun tiga koridor lurus dengan spesifikasi utama sebagai berikut:
 
-| Bagian Sistem | Cara Kerja Sederhana |
+1. **Basis Bergerak:** Roda kiri dan kanan (*differential drive*, sasis `0,72 × 0,50 m`) dilengkapi tangki virtual berkapasitas `60 L`.
+2. **Navigasi Jalur Terpendek:** Algoritma **A\*** pada peta grid 2D untuk mencari rute terpendek melewati tiga koridor, menghindari rintangan tetap, serta kembali otomatis ke stasiun isi ulang saat air tangki menipis.
+3. **Lengan Penyiram (*Dual-Arm* 2-DoF):** Sepasang lengan kaku kiri dan kanan (dua sendi putar: bahu dan siku; panjang ruas lengan $L_1 = 0{,}45\text{ m}$, $L_2 = 0{,}45\text{ m}$) memakai *Inverse Kinematics* ke zona akar (radius `0,5 sampai 0,8 m`) sesuai tinggi pohon (`0,8 sampai 1,2 m`) tanpa menyentuh batang utama.
+
+---
+
+## 2. Diagram Blok Arsitektur & Penjelasan Tiap Blok
+
+![Diagram Blok Arsitektur Sistem Dual-Arm Mobile Robot](Gambar_1_Arsitektur_Sistem.png)
+
+**Gambar 1. Diagram Blok Arsitektur Sistem *Dual-Arm Mobile Robot* (ROS 2)**
+
+1. **Blok 1, Input & Peta Kebun (3 Koridor):** Menyediakan peta grid 2D, posisi rintangan tetap (parit dan blok halangan), serta posisi dan tinggi 12 pohon target pada tiga koridor beserta satu stasiun isi ulang air.
+2. **Blok 2, Navigasi *Mobile Base*:** Menghitung rute terpendek dengan algoritma A\* antar pohon maupun rute menuju stasiun isi ulang, lalu menerjemahkannya menjadi perintah gerak roda kiri dan kanan (*differential drive* `/cmd_vel`).
+3. **Blok 3, Kontrol *Dual-Arm* (`dual_arm_ik.py`):** Mengubah posisi target zona akar menjadi sudut sendi bahu dan siku secara bersamaan untuk lengan kiri dan kanan memakai *Inverse Kinematics* 2-DoF.
+4. **Blok 4, Eksekusi & Pencatatan Data (`sim_kinematic_bridge.py` & `fsm_logger.py`):** Menjalankan *Finite State Machine* (FSM) robot di simulator 3D ROS 2, mengatur durasi dan indikator penyiraman virtual serta pemicu isi ulang tangki, lalu menyimpan data jarak, waktu, dan selisih posisi ke file CSV serta grafik Matplotlib.
+
+---
+
+## 3. Alur Kerja Robot (*Flowchart*)
+
+![Diagram Alir Operasional Dual-Arm Mobile Robot](Gambar_2_Flowchart_Sistem.png)
+
+**Gambar 2. Diagram Alir Operasional *Dual-Arm Mobile Robot***
+
+Alur kerja robot dimulai dengan memuat peta tiga koridor, posisi pohon, rintangan, serta kapasitas tangki virtual. Sebelum bergerak ke titik pohon berikutnya, sistem memeriksa kecukupan air tangki; jika tidak mencukupi, algoritma A\* mengarahkan robot ke stasiun isi ulang terlebih dahulu. Setelah tiba di samping pohon target, kedua lengan 2-DoF diarahkan ke zona akar untuk menyiram `10 sampai 15 L` secara virtual lalu dilipat kembali hingga seluruh pohon selesai dan hasil telemetri disimpan otomatis.
+
+---
+
+## 4. Hasil Implementasi & Uji Simulasi Terkini (`ros2_ws / dual_arm_orchard`)
+
+Paket simulasi ROS 2 **`dual_arm_orchard`** sudah selesai dibangun dan diuji penuh di Gazebo 11 pada skenario tiga koridor (12 pohon uji, 4 rintangan tetap, dan 1 stasiun isi ulang air):
+
+| Aspek Progress | Status & Hasil Uji Sementara |
 | :--- | :--- |
-| **Kebun 3D & Peta Grid** | Kebun dibuat dalam arena simulasi 3D ROS (Gazebo/RViz) dan peta kotak-kotak 2D (*known map*) yang berisi 3 jalur tanaman, jalan penghubung ujung jalur (*headland*), halangan diam, dan 1 titik isi ulang air. |
-| **Jalan Robot (Roda & A\*)** | Memakai algoritma **A\*** untuk mencari rute paling singkat antar-pohon maupun saat balik ke titik *refill*, lalu diterjemahkan menjadi putaran roda kiri-kanan (*differential drive*). |
-| **Dua Lengan Robot (2-DoF)** | Lengan kiri dan kanan (tiap lengan punya 2 ruas masing-masing $0{,}45\text{ m}$, total jangkauan $0{,}90\text{ m}$) memakai hitungan **Inverse Kinematics** sederhana untuk menentukan sudut tekuk bahu dan siku agar ujung semprot tepat di atas area akar. |
-| **Takaran Air & *Refill* Virtual** | Lama waktu semprot diatur supaya tiap pohon mendapat jatah $10\text{--}15\text{ liter}$. Sisa air di tangki virtual terus dipantau; jika kurang, robot langsung mencari jalan pulang ke titik isi ulang. |
-| **Aplikasi Simulasi** | Semua simulasi berjalan di **ROS** (*node*, *topic*, dan simulator 3D) dengan program **Python** (`NumPy` untuk hitung rute dan sudut lengan, serta `Matplotlib`/CSV untuk mencatat dan membuat grafik hasil uji). |
+| **Model 3D & Arena ROS 2** | **[Selesai]** URDF dan *mesh* 3D robot, arena tiga koridor (`18 × 13,6 m`), serta *launch file* Gazebo dan RViz2. |
+| **Navigasi A\* & Isi Ulang** | **[Berjalan baik]** Panjang rute A\* **`83,39 m`** (hemat **36,0%** dibanding pola sapuan biasa `130,36 m`), waktu hitung rata-rata **`0,40 ms`** ($< 50\text{ ms}$), dan **`2×` isi ulang tangki**. |
+| **Akurasi Lengan 2-DoF** | **[Memenuhi target]** Selisih posisi ujung penyemprot rata-rata **`1,60 cm`** (maks **`2,79 cm`** $\le 3\text{ cm}$), aman tanpa menyentuh batang. |
+| **Dosis Virtual & Kecepatan** | **[Memenuhi target]** Total air `153,07 L` (selisih dosis maks **`1,40%`** $\le 5\%$) dengan laju rata-rata **`11,50 detik/pohon`** ($\le 24\text{ detik/pohon}$). |
 
----
+### Visualisasi Lintasan A\*, Simulasi 3D Gazebo & Penjelasan Objek
 
-## 4. Arsitektur & Alur Kerja Robot
+| Grafik Lintasan Optimal A\* | Tampilan Simulasi 3D di Gazebo 11 (ROS 2) |
+| :---: | :---: |
+| ![Grafik Lintasan Optimal Global Capacitated A*](ros2_ws/src/dual_arm_orchard/results/fig_1_orchard_astar_trajectory.png) | ![Tampilan Simulasi 3D di Gazebo 11](Gambar_3_Simulasi_Gazebo_3D.png) |
+| **Gambar 3. Grafik Lintasan Optimal A\* (3 Koridor, 2× Refill)** | **Gambar 4. Tampilan Simulasi 3D di Gazebo 11 (ROS 2 Humble)** |
 
-### A. Diagram Blok Sistem
-
-![Gambar 1. Diagram Blok Arsitektur Sistem Dual-Arm Mobile Robot](Gambar_1_Arsitektur_Sistem.png)
-
-### B. Alur Kerja Robot (Flowchart)
-
-![Gambar 2. Diagram Alir Operasional Dual-Arm Mobile Robot](Gambar_2_Flowchart_Sistem.png)
-
----
-
-## 5. Fitur Simulasi & Target Uji
-
-### Yang Akan Dibuat di Tahap 2:
-1. **Model Kebun 3 Jalur & Robot di ROS:** Membuat 1 arena kebun 3D sederhana beserta model robot URDF dan peta 2D-nya, lengkap dengan variasi tinggi pohon ($0{,}8\text{--}1{,}2\text{ m}$), halangan diam, dan titik isi ulang.
-2. **Rute Terpendek A\* & Isi Ulang:** *Node* Python di ROS mencari jalur paling pendek antar-pohon dan otomatis kembali ke titik *refill* saat tangki virtual menipis.
-3. **Gerak Lengan Kiri-Kanan (2-DoF):** Mengarahkan ujung lengan ke titik akar sesuai koordinat dan tinggi pohon dari peta tanpa menyentuh batang.
-4. **Simulasi Siram & Catatan Hasil:** Menandai semprotan air secara visual sesuai durasi jatah $10\text{--}15\text{ liter}$ per pohon, lalu menyimpan jarak, waktu, dan galat ke file CSV serta grafik.
-
-### Target yang Diuji di Tahap 3:
-
-| Yang Diuji | Target Keberhasilan |
+| Simbol / Warna di Grafik | Objek & Penjelasan dalam Simulasi |
 | :--- | :--- |
-| **Jalur Terpendek A\*** | Robot mengambil rute paling singkat antar-jalur tanpa menabrak halangan. |
-| **Kecepatan Hitung A\*** | Waktu komputer menghitung rute di bawah $50\text{ ms}$. |
-| **Ketepatan Ujung Lengan** | Selisih posisi ujung semprot paling jauh $3\text{ cm}$ dari target area akar ($0{,}5\text{--}0{,}8\text{ m}$) dan tidak menyentuh pohon. |
-| **Takaran & Kecepatan Kerja** | Takaran virtual $10\text{--}15\text{ L}$ ($\pm 5\%$) dengan waktu kerja rata-rata maksimal $24\text{ detik}$ per pohon. |
-
-**Rencana Skenario Uji:** (1) Menguji tinggi pohon berbeda ($0{,}8\text{ m}$, $1{,}0\text{ m}$, dan $1{,}2\text{ m}$); (2) Menguji robot melewati 3 jalur yang punya halangan pada petak uji berisi $9\text{--}12\text{ pohon}$ (lalu dihitung perkiraannya untuk kebun $100\text{ m}$); dan (3) Menguji jadwal balik isi ulang tangki serta jarak aman dari batang pohon.
+| **Titik Hijau Terang (`Start`)** | Posisi awal robot (`x = 1,75 m`; `y = 2,40 m`) di ujung barat Koridor 1 sebelum berjalan. |
+| **Garis Hitam Tebal (`83,391 m`)** | Jejak lintasan aktual robot mengikuti rute terpendek A\* antar pohon, menghindar halangan, dan bolak-balik isi ulang. |
+| **Garis Putus Kuning** | Sumbu tengah jalur resmi tiga koridor datar (`y = 2,40; 6,80; 11,20 m`) dan jalur belok ujung kiri dan kanan (`x = 1,75; 16,25 m`). |
+| **Area Krem / Cokelat Muda** | Jalan tanah padat khusus selebar `1,26 m` yang aman dan diizinkan untuk dilalui roda *mobile robot*. |
+| **Area Hijau Pucat & Tepi Arena** | Petak tanam berumput serta dinding pembatas arena (`18,0 × 13,6 m`); area terlarang agar roda robot tetap berada di jalur. |
+| **Lingkaran Hijau (`T01` sampai `T12`)** | 12 pohon jeruk target beserta koordinat `(x, y)`; lingkaran cokelat di tengah adalah batang, lingkaran hijau adalah lebar tajuk daun (tinggi `0,80 sampai 1,20 m`). |
+| **Kotak Merah (4 Rintangan)** | Rintangan tetap berupa 2 parit melintang di jalur belok kiri dan kanan serta 2 blok halangan di tepi Koridor 1 dan 3 yang memaksa A\* memutar. |
+| **Kotak Biru (`Refill`)** | Stasiun pengisian air (`x = 1,75 m`; `y = 4,60 m`); robot otomatis kembali ke titik ini (`2×` siklus) sebelum tangki `60 L` habis. |
 
 ---
 
-## 6. Jadwal Kerja & Referensi
+## 5. Jadwal Kerja & Referensi
 
-| Tahap | Kegiatan | Hasil yang Dikumpulkan | Waktu |
+| Tahap | Kegiatan | Hasil yang Dikumpulkan | Status & Waktu |
 | :---: | :--- | :--- | :---: |
-| **Tahap 1** | Perencanaan Sistem | Proposal singkat konsep robot dan alur A* | Minggu 1–2 |
-| **Tahap 2** | Pengerjaan Simulasi | Arena & model robot di **ROS** + program **Python** (A*, lengan 2-DoF, takaran air) | Minggu 3–4 |
-| **Tahap 3** | Pengujian & Analisis | Laporan hasil 3 skenario uji, grafik, dan evaluasi | Minggu 5–6 |
-| **Final** | Presentasi & Demo | Video rekaman simulasi ROS & slide presentasi | Menjelang Demo |
+| **Tahap 1** | Perencanaan Sistem | Laporan perencanaan, blok diagram, dan *flowchart* | **[Selesai]** Minggu 1 sampai 2 |
+| **Tahap 2** | Pengerjaan Simulasi | Arena 3D, model URDF, serta *node* A\*, 2-DoF IK, dan FSM di ROS 2 | **[Selesai]** Minggu 3 sampai 4 |
+| **Tahap 3** | Pengujian & Analisis | Data CSV, grafik evaluasi, dan penyempurnaan laporan akhir paper | **[Berjalan]** Minggu 5 |
+| **Final** | Presentasi & Demo | Video demo simulasi Gazebo dan finalisasi paper | Minggu 15 sampai 16 |
 
 **Referensi:**
-1. Materi Kuliah *Robotics and Intelligent System* (CEH4C3) [Acuan Utama]: *Lecture 1* (Pengenalan Robotika & Mobile Robot), *Lecture 3* (Kinematika — Inverse Kinematics Lengan 2-Ruas), *Lecture 4* (Perencanaan Jalur: Task Space & Joint Space), *Lecture 5* (Otonomi Robot & FSM), *Lecture 6* (Navigasi Robot — Metric Path Planning A\*), dan *Lecture 9* (Pengenalan ROS).
+1. Materi Kuliah *Robotics and Intelligent System* (CEH4C3): *Lecture 1* (Konsep Robotika & *Mobile Robot*), *Lecture 3* (*Inverse Kinematics* Lengan 2-Ruas), *Lecture 4* (Perencanaan Gerak), *Lecture 5* (Otonomi & FSM), *Lecture 6* (*Metric Path Planning* A\*), dan *Lecture 9* (Arsitektur ROS).
 2. Buku Acuan Kuliah CEH4C3: *Introduction to AI Robotics*, *Fundamental of Robotics*, dan *Robot Mechanical System*.
-3. Dokumen Capstone Design CD-1 & CD-2: *Analisis Permasalahan & Spesifikasi Sistem Irigasi Kebun Jeruk Limau di Ciberes, Subang* (Prodi S1 Teknik Komputer, Universitas Telkom, 2026).
-4. Referensi Tugas Mata Kuliah (*Assesment 1 & 2*): Qin, L. (*CJME*, 2026) tentang metrik evaluasi robot & Abdelmaksoud dkk. (*IEEE Access*, 2024) tentang kendali lengan manipulator.
-5. Dokumentasi Resmi ROS (*Robot Operating System Documentation*).
+3. Referensi Pendukung Mata Kuliah (*Assesment 1 & 2*): Qin, L. (*CJME*, 2026) serta Abdelmaksoud dkk. (*IEEE Access*, 2024).
+4. Dokumentasi Resmi ROS 2 Humble & Gazebo 11.

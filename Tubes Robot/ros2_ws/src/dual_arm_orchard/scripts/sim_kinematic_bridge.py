@@ -6,17 +6,53 @@ Integrates /cmd_vel -> /odom + TF (odom -> base_footprint) and mirrors
 without needing Gazebo physics.
 """
 
+import json
 import math
 import os
 
 import yaml
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import JointState, LaserScan
+from std_msgs.msg import String
 from tf2_ros import TransformBroadcaster
+
+
+def ray_aabb_dist(ox, oy, dx, dy, xmin, ymin, xmax, ymax, max_r):
+    """Exact 2D slab ray-AABB intersection returning nearest positive distance <= max_r."""
+    tmin = 0.0
+    tmax = max_r
+    if abs(dx) < 1e-9:
+        if ox < xmin or ox > xmax:
+            return None
+    else:
+        inv_d = 1.0 / dx
+        t1 = (xmin - ox) * inv_d
+        t2 = (xmax - ox) * inv_d
+        if t1 > t2:
+            t1, t2 = t2, t1
+        tmin = max(tmin, t1)
+        tmax = min(tmax, t2)
+        if tmin > tmax:
+            return None
+    if abs(dy) < 1e-9:
+        if oy < ymin or oy > ymax:
+            return None
+    else:
+        inv_d = 1.0 / dy
+        t1 = (ymin - oy) * inv_d
+        t2 = (ymax - oy) * inv_d
+        if t1 > t2:
+            t1, t2 = t2, t1
+        tmin = max(tmin, t1)
+        tmax = min(tmax, t2)
+        if tmin > tmax:
+            return None
+    return tmin if tmin >= 0.0 else None
 
 
 class SimKinematicBridge(Node):
@@ -53,14 +89,78 @@ class SimKinematicBridge(Node):
 
         self.odom_pub = self.create_publisher(Odometry, "/odom", 20)
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 20)
+        self.scan_pub = self.create_publisher(LaserScan, "/scan", 10)
         self.tf_broadcaster = TransformBroadcaster(self)
 
+        # Static obstacle/wall AABBs for synthetic 2D LiDAR raycast (only tall walls & obs_, matching Gazebo ray hit height z=0.28m)
+        self.static_boxes = []
+        for reg in cfg.get("blocked_regions", []):
+            name = str(reg.get("name", ""))
+            if name.startswith("obs_") or name.startswith("wall_"):
+                self.static_boxes.append((
+                    float(reg["x_min"]), float(reg["y_min"]),
+                    float(reg["x_max"]), float(reg["y_max"]),
+                ))
+        self.dynamic_boxes = []
+
+        dyn_qos = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(String, "/dynamic_obstacles", self._dyn_obs_cb, dyn_qos)
         self.create_subscription(Twist, "/cmd_vel", self._cmd_vel_cb, 10)
         self.create_subscription(JointState, "/joint_states_cmd", self._joint_cmd_cb, 10)
 
         self.dt = 0.02  # 50 Hz
         self.create_timer(self.dt, self._step)
-        self.get_logger().info("sim_kinematic_bridge running at 50 Hz.")
+        self.create_timer(0.10, self._publish_scan)  # 10 Hz LiDAR
+        self.get_logger().info("sim_kinematic_bridge running at 50 Hz (synthetic /scan at 10 Hz).")
+
+    def _dyn_obs_cb(self, msg: String):
+        try:
+            items = json.loads(msg.data)
+            self.dynamic_boxes = [
+                (float(o["x_min"]), float(o["y_min"]), float(o["x_max"]), float(o["y_max"]))
+                for o in items
+            ]
+        except Exception as exc:
+            self.get_logger().warn(f"Invalid /dynamic_obstacles JSON: {exc}")
+
+    def _publish_scan(self):
+        n_rays = 121
+        ang_min = -2.0944
+        ang_max = 2.0944
+        r_min = 0.22
+        r_max = 4.50
+        ang_inc = (ang_max - ang_min) / float(n_rays - 1)
+
+        lx = self.x + 0.34 * math.cos(self.yaw)
+        ly = self.y + 0.34 * math.sin(self.yaw)
+        boxes = self.static_boxes + self.dynamic_boxes
+
+        ranges = []
+        for i in range(n_rays):
+            a_local = ang_min + i * ang_inc
+            a_world = self.yaw + a_local
+            dx = math.cos(a_world)
+            dy = math.sin(a_world)
+            best = r_max + 1.0
+            for xmin, ymin, xmax, ymax in boxes:
+                d = ray_aabb_dist(lx, ly, dx, dy, xmin, ymin, xmax, ymax, r_max)
+                if d is not None and d < best:
+                    best = d
+            if r_min <= best <= r_max:
+                ranges.append(float(best))
+            else:
+                ranges.append(float("inf"))
+
+        scan = LaserScan()
+        scan.header.stamp = self.get_clock().now().to_msg()
+        scan.header.frame_id = "lidar_link"
+        scan.angle_min = ang_min
+        scan.angle_max = ang_max
+        scan.angle_increment = ang_inc
+        scan.range_min = r_min
+        scan.range_max = r_max
+        scan.ranges = ranges
+        self.scan_pub.publish(scan)
 
     def _cmd_vel_cb(self, msg: Twist):
         self.v = msg.linear.x
@@ -130,7 +230,8 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

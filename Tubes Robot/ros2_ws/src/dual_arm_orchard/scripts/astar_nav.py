@@ -7,14 +7,17 @@ Node Navigasi A* (Orthogonal Road-Centered 0.25m C-space)
 import json
 import math
 import os
+import time
 
 import yaml
 import rclpy
 from rclpy.node import Node
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import Point, PoseStamped, Twist
 from nav_msgs.msg import Odometry, Path
-from std_msgs.msg import String
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import ColorRGBA, String
+from visualization_msgs.msg import Marker, MarkerArray
 
 from orchard_core import OrchardGrid
 
@@ -60,21 +63,126 @@ class AStarNavigator(Node):
 
         self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self.path_pub = self.create_publisher(Path, "/astar_path", 10)
+        self.old_path_pub = self.create_publisher(Path, "/astar_path_old", 10)
+        self.explored_pub = self.create_publisher(MarkerArray, "/astar_explored", 10)
+        self.dyn_cells_pub = self.create_publisher(MarkerArray, "/dynamic_blocked_cells", 10)
         self.status_pub = self.create_publisher(String, "/nav_status", 10)
+
+        # Genuine 2D LiDAR detection state (NEVER subscribes to /dynamic_obstacles!)
+        self.hit_counts = {}
+        self.replan_cooldown_until = 0.0
+        self.current_leg_dist_traveled = 0.0
+        self.last_odom_xy = None
 
         self.create_subscription(Odometry, "/odom", self._odom_cb, 20)
         self.create_subscription(PoseStamped, "/nav_goal", self._goal_cb, 10)
+        self.create_subscription(LaserScan, "/scan", self._scan_cb, 10)
 
         self.ctrl_timer = self.create_timer(0.05, self._control_loop)  # 20 Hz
         self.get_logger().info(
-            f"astar_nav ready ({self.grid.cols}x{self.grid.rows} orthogonal road C-space @ {self.grid.res} m/cell)."
+            f"astar_nav ready ({self.grid.cols}x{self.grid.rows} orthogonal road C-space @ {self.grid.res} m/cell, LiDAR /scan replanning ON)."
         )
 
     def _odom_cb(self, msg: Odometry):
-        self.x = msg.pose.pose.position.x
-        self.y = msg.pose.pose.position.y
+        nx = msg.pose.pose.position.x
+        ny = msg.pose.pose.position.y
+        if self.last_odom_xy is not None and self.nav_state == "MOVING":
+            self.current_leg_dist_traveled += math.hypot(nx - self.last_odom_xy[0], ny - self.last_odom_xy[1])
+        self.last_odom_xy = (nx, ny)
+        self.x = nx
+        self.y = ny
         self.yaw = yaw_from_quaternion(msg.pose.pose.orientation)
         self.pose_received = True
+
+    def _scan_cb(self, msg: LaserScan):
+        if not self.pose_received or self.nav_state != "MOVING" or self.active_goal is None:
+            return
+
+        lx = self.x + 0.34 * math.cos(self.yaw)
+        ly = self.y + 0.34 * math.sin(self.yaw)
+        new_blocked = False
+
+        angle = msg.angle_min
+        for r in msg.ranges:
+            if math.isfinite(r) and 0.30 <= r <= 3.10 and abs(angle) <= 1.35:
+                aw = self.yaw + angle
+                hx = lx + r * math.cos(aw)
+                hy = ly + r * math.sin(aw)
+                # Ignore self-hits near chassis/arms (keep >= 0.72 so inflation_r=0.52 never traps robot's own cell)
+                if math.hypot(hx - self.x, hy - self.y) >= 0.72 and self.grid.is_on_static_road(hx, hy):
+                    cell = self.grid.world_to_grid(hx, hy)
+                    cnt = self.hit_counts.get(cell, 0) + 1
+                    self.hit_counts[cell] = cnt
+                    if cnt >= 3:
+                        if self.grid.add_dynamic_obstacle_world(hx, hy, inflation_r=0.52):
+                            new_blocked = True
+            angle += msg.angle_increment
+
+        if new_blocked:
+            self._publish_dynamic_blocked_cells()
+
+        if not self.grid.dynamic_cells or time.monotonic() < self.replan_cooldown_until:
+            return
+
+        # Check if remaining active path is blocked by any newly discovered cell
+        path_blocked = False
+        prev = (self.x, self.y)
+        for wp in self.waypoints[self.wp_idx:]:
+            if self.grid.is_segment_blocked(prev, wp):
+                path_blocked = True
+                break
+            prev = wp
+
+        if path_blocked:
+            self._replan_active_goal()
+
+    def _replan_active_goal(self):
+        if self.active_goal is None:
+            return
+        self._stop_robot()
+        gid = self.active_goal["id"]
+        gx = self.active_goal["x"]
+        gy = self.active_goal["y"]
+        old_pts = [(self.x, self.y)] + list(self.waypoints[self.wp_idx:])
+        self._publish_path_on(self.old_path_pub, old_pts)
+
+        plan = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True)
+        if not plan["waypoints"]:
+            self.get_logger().error(f"[REPLAN FAILED] No detour found to {gid} ({gx:.2f}, {gy:.2f})!")
+            self.replan_cooldown_until = time.monotonic() + 1.0
+            return
+
+        self.waypoints = plan["waypoints"]
+        self.wp_idx = 0
+        self.drive_phase = "ROTATE_TO_WP"
+        wx, wy = self.waypoints[0]
+        self.seg_heading = math.atan2(wy - self.y, wx - self.x)
+        self.replan_cooldown_until = time.monotonic() + 0.5
+
+        self._publish_path(self.waypoints)
+        self._publish_explored(plan.get("explored_cells", []))
+        self._publish_dynamic_blocked_cells()
+
+        msg = String()
+        msg.data = json.dumps({
+            "status": "REPLANNED",
+            "goal_id": gid,
+            "compute_time_ms": round(plan["compute_time_ms"], 3),
+            "path_length_m": round(plan["length_m"], 3),
+            "raw_path_length_m": round(plan["raw_length_m"], 3),
+            "nodes_expanded": plan["nodes_expanded"],
+            "trigger_xy": [round(self.x, 3), round(self.y, 3)],
+            "old_path": [[round(p[0], 3), round(p[1], 3)] for p in old_pts],
+            "new_path": [[round(self.x, 3), round(self.y, 3)]] + [[round(p[0], 3), round(p[1], 3)] for p in self.waypoints],
+            "x": round(self.x, 4),
+            "y": round(self.y, 4),
+            "yaw": round(self.yaw, 4),
+        })
+        self.status_pub.publish(msg)
+        self.get_logger().warn(
+            f"[LIVE REPLAN A*] Obstacle on road to {gid}! Detour={plan['length_m']:.2f} m, "
+            f"compute={plan['compute_time_ms']:.2f} ms, expanded={plan['nodes_expanded']} nodes."
+        )
 
     def _goal_cb(self, msg: PoseStamped):
         if not self.pose_received:
@@ -99,10 +207,12 @@ class AStarNavigator(Node):
         self.goal_yaw = gyaw
         self.nav_state = "MOVING"
         self.drive_phase = "ROTATE_TO_WP"
+        self.current_leg_dist_traveled = 0.0
         wx, wy = self.waypoints[0]
         self.seg_heading = math.atan2(wy - self.y, wx - self.x)
 
         self._publish_path(waypoints)
+        self._publish_explored(plan.get("explored_cells", []))
         self._publish_status(
             "MOVING",
             goal_id,
@@ -116,25 +226,67 @@ class AStarNavigator(Node):
             f"compute={plan['compute_time_ms']:.2f} ms, expanded={plan['nodes_expanded']}"
         )
 
-    def _publish_path(self, waypoints):
+    def _publish_path_on(self, pub, pts):
         path_msg = Path()
         path_msg.header.stamp = self.get_clock().now().to_msg()
         path_msg.header.frame_id = "odom"
-
-        p0 = PoseStamped()
-        p0.header = path_msg.header
-        p0.pose.position.x = self.x
-        p0.pose.position.y = self.y
-        path_msg.poses.append(p0)
-
-        for wx, wy in waypoints:
+        for wx, wy in pts:
             ps = PoseStamped()
             ps.header = path_msg.header
-            ps.pose.position.x = wx
-            ps.pose.position.y = wy
+            ps.pose.position.x = float(wx)
+            ps.pose.position.y = float(wy)
             path_msg.poses.append(ps)
+        pub.publish(path_msg)
 
-        self.path_pub.publish(path_msg)
+    def _publish_path(self, waypoints):
+        self._publish_path_on(self.path_pub, [(self.x, self.y)] + list(waypoints))
+
+    def _publish_explored(self, explored_cells):
+        ma = MarkerArray()
+        now = self.get_clock().now().to_msg()
+        clr = Marker()
+        clr.header.frame_id = "odom"
+        clr.header.stamp = now
+        clr.ns = "astar_explored"
+        clr.action = Marker.DELETEALL
+        ma.markers.append(clr)
+
+        if explored_cells:
+            m = Marker()
+            m.header.frame_id = "odom"
+            m.header.stamp = now
+            m.ns = "astar_explored"
+            m.id = 1
+            m.type = Marker.CUBE_LIST
+            m.action = Marker.ADD
+            m.scale.x = self.grid.res * 0.85
+            m.scale.y = self.grid.res * 0.85
+            m.scale.z = 0.015
+            m.color = ColorRGBA(r=0.0, g=0.82, b=0.95, a=0.32)
+            for ex, ey in explored_cells:
+                m.points.append(Point(x=float(ex), y=float(ey), z=0.018))
+            ma.markers.append(m)
+        self.explored_pub.publish(ma)
+
+    def _publish_dynamic_blocked_cells(self):
+        ma = MarkerArray()
+        now = self.get_clock().now().to_msg()
+        m = Marker()
+        m.header.frame_id = "odom"
+        m.header.stamp = now
+        m.ns = "dyn_blocked"
+        m.id = 1
+        m.type = Marker.CUBE_LIST
+        m.action = Marker.ADD
+        m.scale.x = self.grid.res * 0.90
+        m.scale.y = self.grid.res * 0.90
+        m.scale.z = 0.06
+        m.color = ColorRGBA(r=0.95, g=0.10, b=0.65, a=0.65)
+        for c, r in self.grid.dynamic_cells:
+            wx, wy = self.grid.grid_to_world(c, r)
+            m.points.append(Point(x=float(wx), y=float(wy), z=0.03))
+        ma.markers.append(m)
+        self.dyn_cells_pub.publish(ma)
 
     def _publish_status(self, status, goal_id, compute_ms=0.0, dist_m=0.0, expanded=0, raw_dist_m=0.0):
         msg = String()
@@ -247,7 +399,8 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        node._stop_robot()
+        if rclpy.ok():
+            node._stop_robot()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

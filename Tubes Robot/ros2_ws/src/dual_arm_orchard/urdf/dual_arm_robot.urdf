@@ -8,6 +8,7 @@
   <material name="arm_amber"><color rgba="0.92 0.44 0.08 1.0"/></material>
   <material name="arm_alloy"><color rgba="0.72 0.76 0.80 1.0"/></material>
   <material name="nozzle_brass"><color rgba="0.82 0.68 0.22 1.0"/></material>
+  <material name="lidar_black"><color rgba="0.08 0.08 0.10 1.0"/></material>
 
   <!-- Base Footprint on ground -->
   <link name="base_footprint"/>
@@ -271,6 +272,26 @@
     </visual>
   </link>
 
+  <!-- ================= FRONT 2D LIDAR (LaserScan /scan for Live Replanning) ================= -->
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0.34 0 0.17" rpy="0 0 0"/>
+  </joint>
+
+  <link name="lidar_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.15"/>
+      <inertia ixx="0.0001" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="lidar_black"/>
+    </visual>
+  </link>
+
   <!-- ================= GAZEBO PROPERTIES & PLUGINS ================= -->
   <gazebo reference="base_link"><material>Gazebo/DarkGrey</material></gazebo>
   <gazebo reference="tank_link"><material>Gazebo/Blue</material></gazebo>
@@ -285,6 +306,42 @@
   <gazebo reference="right_upper_arm"><gravity>false</gravity><material>Gazebo/Orange</material></gazebo>
   <gazebo reference="right_forearm"><gravity>false</gravity><material>Gazebo/Grey</material></gazebo>
   <gazebo reference="right_nozzle_link"><gravity>false</gravity><material>Gazebo/Gold</material></gazebo>
+
+  <gazebo reference="lidar_link">
+    <material>Gazebo/FlatBlack</material>
+    <sensor type="ray" name="front_lidar">
+      <pose>0 0 0 0 0 0</pose>
+      <visualize>true</visualize>
+      <update_rate>10</update_rate>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>121</samples>
+            <resolution>1</resolution>
+            <min_angle>-2.0944</min_angle>
+            <max_angle>2.0944</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.22</min>
+          <max>4.50</max>
+          <resolution>0.01</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.005</stddev>
+        </noise>
+      </ray>
+      <plugin name="gazebo_ros_lidar" filename="libgazebo_ros_ray_sensor.so">
+        <ros>
+          <remapping>~/out:=scan</remapping>
+        </ros>
+        <output_type>sensor_msgs/LaserScan</output_type>
+        <frame_name>lidar_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
 
   <gazebo>
     <plugin name="gazebo_ros_diff_drive" filename="libgazebo_ros_diff_drive.so">

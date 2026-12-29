@@ -192,3 +192,138 @@ material DualArmOrchard/Label_REFILL
     }
   }
 }
+
+material DualArmOrchard/Label_T13
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T13.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T14
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T14.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T15
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T15.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T16
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T16.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T17
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T17.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T18
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T18.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T19
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T19.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_T20
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_T20.png
+      }
+    }
+  }
+}
+
+material DualArmOrchard/Label_REFILL_5ROW
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture label_REFILL_5ROW.png
+      }
+    }
+  }
+}

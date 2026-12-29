@@ -25,6 +25,7 @@ install(PROGRAMS
   scripts/dual_arm_ik.py
   scripts/fsm_logger.py
   scripts/sim_kinematic_bridge.py
+  scripts/dynamic_obstacle_manager.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

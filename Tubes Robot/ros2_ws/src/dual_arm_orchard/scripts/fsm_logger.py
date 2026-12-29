@@ -29,6 +29,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from orchard_core import (
     OrchardGrid,
     build_stops_from_cfg,
+    compute_tree_water_requirement,
     optimize_capacitated_route,
 )
 
@@ -74,9 +75,22 @@ class FSMLogger(Node):
             float(self.cfg["refill_station"]["y"]),
         )
 
+        self.scenario_name = str(self.cfg["arena"].get("scenario_name", "3row"))
+        self.corridors_y = [float(y) for y in self.cfg["arena"]["corridors_y"]]
+        self.headlands_x = [float(x) for x in self.cfg["arena"]["headlands_x"]]
+        self.east_x = max(self.headlands_x)
+        self.west_x = min(self.headlands_x)
+
         # Build stops with physical VRI dose calculations & run Global Capacitated Optimizer
         self.grid = OrchardGrid(self.cfg)
         self.stops = build_stops_from_cfg(self.cfg)
+        self.active_trees_total = sum(len(s["trees"]) for s in self.stops)
+        self.skipped_trees = [
+            t for t in self.cfg["trees"]
+            if compute_tree_water_requirement(t)["dose_l"] <= 0.05
+        ]
+        self.skipped_ids = {t["id"] for t in self.skipped_trees}
+
         self.route_plan = optimize_capacitated_route(
             self.grid,
             self.start_xy,
@@ -84,9 +98,21 @@ class FSMLogger(Node):
             self.stops,
             self.tank_capacity_l,
             self.tank_l,
+            east_x=self.east_x,
         )
         self.schedule = self.route_plan["schedule"]
         self.sched_idx = 0
+
+        # Capture initial planned explored cells & paths for visualization on fig_1
+        self.initial_explored_cells = set()
+        self.initial_planned_paths = []
+        _p_prev = self.start_xy
+        for _it in self.schedule:
+            _leg = self.grid.plan_astar(_p_prev, (_it["x"], _it["y"]), smooth=True)
+            for _ex, _ey in _leg.get("explored_cells", []):
+                self.initial_explored_cells.add((round(_ex, 2), round(_ey, 2)))
+            self.initial_planned_paths.append([_p_prev] + list(_leg.get("waypoints", [])))
+            _p_prev = (_it["x"], _it["y"])
 
         # Runtime state
         self.state = "WAIT_READY"
@@ -109,6 +135,8 @@ class FSMLogger(Node):
         self.tree_logs = []
         self.nav_logs = []
         self.tank_timeline = []
+        self.replan_events = []
+        self.active_dyn_obstacles = []
 
         # Publishers & Subscribers
         self.goal_pub = self.create_publisher(PoseStamped, "/nav_goal", 10)
@@ -120,19 +148,25 @@ class FSMLogger(Node):
         self.create_subscription(Odometry, "/odom", self._odom_cb, 20)
         self.create_subscription(String, "/nav_status", self._nav_status_cb, 10)
         self.create_subscription(String, "/arm_status", self._arm_status_cb, 10)
+        self.create_subscription(String, "/dynamic_obstacles", self._dyn_obs_cb, marker_qos)
 
         self._publish_orchard_markers()
         self.fsm_timer = self.create_timer(0.05, self._fsm_tick)  # 20 Hz for closed-loop VRI flow integration
         self.hud_timer = self.create_timer(0.25, self._publish_hud)
 
         self.get_logger().info(
-            f"Global Capacitated A* Plan: {self.route_plan['global_optimal_astar_m']:.2f} m "
-            f"(vs Local Fixed A*={self.route_plan['local_fixed_astar_m']:.2f} m, "
+            f"[{self.scenario_name}] Global Capacitated A* Plan: {self.route_plan['global_optimal_astar_m']:.2f} m "
+            f"(vs Local={self.route_plan['local_fixed_astar_m']:.2f} m, "
             f"Naive={self.route_plan['naive_fixed_sweep_m']:.2f} m | "
-            f"savings={self.route_plan['savings_vs_naive_pct']:.1f}% vs Naive, "
-            f"{self.route_plan['savings_vs_local_pct']:.1f}% vs Local) | "
+            f"active={self.active_trees_total}, skipped={len(self.skipped_trees)}) | "
             f"Seq={[s['goal_id'] for s in self.schedule]}"
         )
+
+    def _dyn_obs_cb(self, msg: String):
+        try:
+            self.active_dyn_obstacles = json.loads(msg.data)
+        except Exception:
+            pass
 
     def _odom_cb(self, msg: Odometry):
         x = msg.pose.pose.position.x
@@ -159,6 +193,8 @@ class FSMLogger(Node):
             "raw_astar_dist_m": 0.0,
             "compute_time_ms": 0.0,
             "nodes_expanded": 0,
+            "replanned": False,
+            "replan_compute_ms": 0.0,
         }
         ps = PoseStamped()
         ps.header.stamp = self.get_clock().now().to_msg()
@@ -180,6 +216,26 @@ class FSMLogger(Node):
             self.pending_nav_leg["raw_astar_dist_m"] = data.get("raw_path_length_m", 0.0)
             self.pending_nav_leg["compute_time_ms"] = data.get("compute_time_ms", 0.0)
             self.pending_nav_leg["nodes_expanded"] = data.get("nodes_expanded", 0)
+            self.pending_nav_leg["replanned"] = False
+        elif st == "REPLANNED":
+            self.replan_events.append({
+                "goal_id": data.get("goal_id", ""),
+                "compute_time_ms": data.get("compute_time_ms", 0.0),
+                "new_length_m": data.get("path_length_m", 0.0),
+                "nodes_expanded": data.get("nodes_expanded", 0),
+                "trigger_xy": data.get("trigger_xy", [self.current_xy[0], self.current_xy[1]]),
+                "old_path": data.get("old_path", []),
+                "new_path": data.get("new_path", []),
+            })
+            if self.pending_nav_leg is not None:
+                self.pending_nav_leg["replanned"] = True
+                self.pending_nav_leg["replan_compute_ms"] = (
+                    self.pending_nav_leg.get("replan_compute_ms", 0.0) + data.get("compute_time_ms", 0.0)
+                )
+            self.get_logger().warn(
+                f"Recorded live A* replan #{len(self.replan_events)} toward {data.get('goal_id')} "
+                f"(compute={data.get('compute_time_ms', 0.0):.2f} ms, detour={data.get('path_length_m', 0.0):.2f} m)"
+            )
         elif st == "ARRIVED":
             if self.pending_nav_leg is not None:
                 travel_s = time.monotonic() - self.leg_start_t
@@ -381,38 +437,59 @@ class FSMLogger(Node):
 
         total_astar_m = sum(l["astar_dist_m"] for l in self.nav_logs)
         total_raw_astar_m = sum(l["raw_astar_dist_m"] for l in self.nav_logs)
-        avg_compute_ms = float(np.mean([l["compute_time_ms"] for l in self.nav_logs]))
-        max_compute_ms = float(np.max([l["compute_time_ms"] for l in self.nav_logs]))
-        avg_nozzle_err_cm = float(np.mean([r["nozzle_error_cm"] for r in self.tree_logs]))
-        max_nozzle_err_cm = float(np.max([r["nozzle_error_cm"] for r in self.tree_logs]))
-        min_clearance_m = float(np.min([r["trunk_clearance_m"] for r in self.tree_logs]))
-        avg_op_time_s = float(np.mean([r["operation_time_s"] for r in self.tree_logs]))
-        max_dose_err_pct = float(np.max([r["dose_error_pct"] for r in self.tree_logs]))
+        total_actual_trail_m = sum(
+            math.hypot(self.odom_trail[i + 1][0] - self.odom_trail[i][0], self.odom_trail[i + 1][1] - self.odom_trail[i][1])
+            for i in range(max(0, len(self.odom_trail) - 1))
+        )
+        avg_compute_ms = float(np.mean([l["compute_time_ms"] for l in self.nav_logs])) if self.nav_logs else 0.0
+        max_compute_ms = float(np.max([l["compute_time_ms"] for l in self.nav_logs])) if self.nav_logs else 0.0
+        avg_nozzle_err_cm = float(np.mean([r["nozzle_error_cm"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        max_nozzle_err_cm = float(np.max([r["nozzle_error_cm"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        min_clearance_m = float(np.min([r["trunk_clearance_m"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        avg_op_time_s = float(np.mean([r["operation_time_s"] for r in self.tree_logs])) if self.tree_logs else 0.0
+        max_dose_err_pct = float(np.max([r["dose_error_pct"] for r in self.tree_logs])) if self.tree_logs else 0.0
         total_water_l = sum(r["actual_dose_l"] for r in self.tree_logs)
         refill_trips = sum(1 for l in self.nav_logs if l["leg_type"] == "REFILL")
+        replan_count = len(self.replan_events)
+        avg_replan_ms = float(np.mean([e["compute_time_ms"] for e in self.replan_events])) if self.replan_events else 0.0
+        astar_nodes = self.route_plan.get("total_astar_nodes_expanded", 0)
+        dij_nodes = self.route_plan.get("total_dijkstra_nodes_expanded", 0)
+        node_red_pct = round((dij_nodes - astar_nodes) / max(dij_nodes, 1) * 100.0, 2) if dij_nodes else 0.0
 
         summary = {
-            "total_trees": len(self.tree_logs),
+            "scenario_name": self.scenario_name,
+            "corridors_count": len(self.corridors_y),
+            "headlands_count": len(self.headlands_x),
+            "total_trees": len(self.cfg["trees"]),
+            "active_trees": len(self.tree_logs),
+            "skipped_trees": len(self.skipped_trees),
+            "active_stops": len(self.stops),
             "total_mission_time_s": total_time_s,
             "avg_operation_time_per_tree_s": round(avg_op_time_s, 3),
             "global_capacitated_astar_m": round(total_astar_m, 3),
+            "total_actual_trail_m": round(total_actual_trail_m, 3),
             "raw_grid_astar_m": round(total_raw_astar_m, 3),
             "local_fixed_astar_m": self.route_plan["local_fixed_astar_m"],
             "naive_fixed_sweep_m": self.route_plan["naive_fixed_sweep_m"],
             "savings_vs_naive_pct": round(
-                (self.route_plan["naive_fixed_sweep_m"] - total_astar_m)
+                (self.route_plan["naive_fixed_sweep_m"] - total_actual_trail_m)
                 / max(self.route_plan["naive_fixed_sweep_m"], 1e-6) * 100.0,
                 2,
             ),
             "savings_vs_local_pct": round(
-                (self.route_plan["local_fixed_astar_m"] - total_astar_m)
+                (self.route_plan["local_fixed_astar_m"] - total_actual_trail_m)
                 / max(self.route_plan["local_fixed_astar_m"], 1e-6) * 100.0,
                 2,
             ),
             "avg_astar_leg_compute_ms": round(avg_compute_ms, 3),
             "max_astar_leg_compute_ms": round(max_compute_ms, 3),
             "optimizer_dp_compute_ms": self.route_plan["optimizer_compute_ms"],
-            "projected_100m_orchard_distance_m": round(total_astar_m * self.scale_100m, 2),
+            "total_astar_nodes_expanded": astar_nodes,
+            "total_dijkstra_nodes_expanded": dij_nodes,
+            "astar_vs_dijkstra_node_reduction_pct": node_red_pct,
+            "replan_count": replan_count,
+            "avg_replan_compute_ms": round(avg_replan_ms, 3),
+            "projected_100m_orchard_distance_m": round(total_actual_trail_m * self.scale_100m, 2),
             "projected_100m_orchard_time_min": round((total_time_s * self.scale_100m) / 60.0, 2),
             "avg_nozzle_error_cm": round(avg_nozzle_err_cm, 3),
             "max_nozzle_error_cm": round(max_nozzle_err_cm, 3),
@@ -441,28 +518,38 @@ class FSMLogger(Node):
             self.create_timer(1.0, lambda: rclpy.shutdown())
 
     def _generate_plots(self, summary):
-        # Figure 1: Top-down Orchard 3 Corridors, Dedicated Roads & Global Optimal A* Trajectory
-        fig, ax = plt.subplots(figsize=(10.2, 6.4), dpi=300)
+        arena_w = float(self.cfg["arena"]["width"])
+        arena_h = float(self.cfg["arena"]["height"])
+        n_corr = len(self.corridors_y)
+        fig_h = 6.4 if arena_h <= 15.0 else 9.0
+        y_min_road = min(self.corridors_y) - 0.63
+        y_max_road = max(self.corridors_y) + 0.63
+        y_len_road = y_max_road - y_min_road
+
+        # Figure 1: Top-down Orchard Trajectory with A* Explored Cells, DRY vs SKIP Trees & Live Replanning
+        fig, ax = plt.subplots(figsize=(10.2, fig_h), dpi=300)
+        cross_txt = " + Cross-Aisle" if len(self.headlands_x) > 2 else ""
+        replan_txt = f", {summary['replan_count']}x Replan" if summary.get("replan_count", 0) > 0 else ""
         ax.set_title(
-            f"Global Capacitated A* Road-Following (3 Koridor, 12 Pohon, {summary['refill_trips_completed']}x Refill)",
-            fontsize=11,
+            f"Global Capacitated A* [{self.scenario_name}] ({n_corr} Koridor{cross_txt}, "
+            f"{summary['active_trees']}/{summary['total_trees']} Pohon, {summary['refill_trips_completed']}x Refill{replan_txt})",
+            fontsize=10.5,
             fontweight="bold",
         )
-        ax.set_xlim(0, float(self.cfg["arena"]["width"]))
-        ax.set_ylim(0, float(self.cfg["arena"]["height"]))
+        ax.set_xlim(0, arena_w)
+        ax.set_ylim(0, arena_h)
         ax.set_xlabel("Posisi X (m)")
         ax.set_ylabel("Posisi Y (m)")
         ax.set_aspect("equal")
-        ax.grid(True, linestyle="--", alpha=0.32)
+        ax.grid(True, linestyle="--", alpha=0.30)
 
-        # Draw dedicated compacted-earth corridor roads, headlands & yellow centerlines
         road_color = "#e8dfd1"
-        for cy in self.cfg["arena"]["corridors_y"]:
-            ax.add_patch(patches.Rectangle((1.12, cy - 0.63), 15.76, 1.26, facecolor=road_color, edgecolor="#999999", linewidth=0.5, zorder=1))
-            ax.plot([1.75, 16.25], [cy, cy], color="#d4a017", linestyle="--", linewidth=1.1, zorder=2)
-        for hx in self.cfg["arena"]["headlands_x"]:
-            ax.add_patch(patches.Rectangle((hx - 0.63, 1.77), 1.26, 10.06, facecolor=road_color, edgecolor="none", zorder=1))
-            ax.plot([hx, hx], [2.40, 11.20], color="#d4a017", linestyle="--", linewidth=1.1, zorder=2)
+        for cy in self.corridors_y:
+            ax.add_patch(patches.Rectangle((self.west_x - 0.63, cy - 0.63), (self.east_x - self.west_x) + 1.26, 1.26, facecolor=road_color, edgecolor="#999999", linewidth=0.45, zorder=1))
+            ax.plot([self.west_x, self.east_x], [cy, cy], color="#d4a017", linestyle="--", linewidth=1.0, zorder=2)
+        for hx in self.headlands_x:
+            ax.add_patch(patches.Rectangle((hx - 0.63, y_min_road), 1.26, y_len_road, facecolor=road_color, edgecolor="none", zorder=1))
+            ax.plot([hx, hx], [min(self.corridors_y), max(self.corridors_y)], color="#d4a017", linestyle="--", linewidth=1.0, zorder=2)
 
         for reg in self.cfg["blocked_regions"]:
             w = reg["x_max"] - reg["x_min"]
@@ -472,61 +559,128 @@ class FSMLogger(Node):
             alpha = 0.88 if is_obs else 0.70
             zord = 3 if is_obs else 0
             ax.add_patch(
-                patches.Rectangle((reg["x_min"], reg["y_min"]), w, h, facecolor=color, edgecolor="#555555", linewidth=0.6, alpha=alpha, zorder=zord)
+                patches.Rectangle((reg["x_min"], reg["y_min"]), w, h, facecolor=color, edgecolor="#555555", linewidth=0.55, alpha=alpha, zorder=zord)
             )
 
+        # Subtle A* explored search cells heatmap
+        if self.initial_explored_cells:
+            ex_x = [p[0] for p in self.initial_explored_cells]
+            ex_y = [p[1] for p in self.initial_explored_cells]
+            ax.scatter(ex_x, ex_y, c="#00bcd4", s=9, marker="s", alpha=0.22, linewidths=0, zorder=2, label="Sel Dieksplorasi A*")
+
+        # Dynamic obstacles discovered mid-mission
+        for i_d, dob in enumerate(self.active_dyn_obstacles):
+            dw = float(dob["x_max"]) - float(dob["x_min"])
+            dh = float(dob["y_max"]) - float(dob["y_min"])
+            lbl = "Rintangan Dinamis (LiDAR)" if i_d == 0 else None
+            ax.add_patch(
+                patches.Rectangle(
+                    (float(dob["x_min"]), float(dob["y_min"])), dw, dh,
+                    facecolor="#e91e63", edgecolor="#4a0033", linewidth=1.3, hatch="///", alpha=0.92, zorder=6, label=lbl,
+                )
+            )
+            ax.text(
+                0.5 * (float(dob["x_min"]) + float(dob["x_max"])),
+                float(dob["y_max"]) + 0.14,
+                dob["name"], color="#880e4f", ha="center", va="bottom", fontsize=6.5, fontweight="bold", zorder=7,
+            )
+
+        # Trees: DRY target vs SKIP moist
+        dry_lbl_used = False
+        skip_lbl_used = False
         for t in self.cfg["trees"]:
             can_r = float(t["canopy_diam_m"]) * 0.5
-            ax.add_patch(patches.Circle((t["x"], t["y"]), 0.24, facecolor="#6d4c41", edgecolor="none", zorder=2))
-            ax.add_patch(patches.Circle((t["x"], t["y"]), can_r * 0.58, facecolor="#388e3c", edgecolor="#1b5e20", alpha=0.88, zorder=3))
+            is_skip = t["id"] in self.skipped_ids
+            if is_skip:
+                ax.add_patch(patches.Circle((t["x"], t["y"]), 0.20, facecolor="#90a4ae", edgecolor="none", zorder=2))
+                ax.add_patch(
+                    patches.Circle(
+                        (t["x"], t["y"]), can_r * 0.56,
+                        facecolor="#cfd8dc", edgecolor="#455a64", linestyle="--", linewidth=0.9, alpha=0.82, zorder=3,
+                        label=("Pohon Lembap (SKIP)" if not skip_lbl_used else None),
+                    )
+                )
+                skip_lbl_used = True
+                tag = f"{t['id']} [SKIP]"
+                tcol = "#37474f"
+            else:
+                ax.add_patch(patches.Circle((t["x"], t["y"]), 0.24, facecolor="#6d4c41", edgecolor="none", zorder=2))
+                ax.add_patch(
+                    patches.Circle(
+                        (t["x"], t["y"]), can_r * 0.58,
+                        facecolor="#388e3c", edgecolor="#1b5e20", alpha=0.88, zorder=3,
+                        label=("Pohon Target (DRY)" if not dry_lbl_used else None),
+                    )
+                )
+                dry_lbl_used = True
+                tag = t["id"]
+                tcol = "#111111"
             ax.text(
                 t["x"],
-                t["y"] + can_r * 0.62 + 0.06,
-                f"{t['id']} ({t['x']:.2f},{t['y']:.2f})",
+                t["y"] + can_r * 0.62 + 0.05,
+                tag,
                 ha="center",
                 va="bottom",
-                fontsize=6.5,
+                fontsize=6.2,
+                color=tcol,
+                fontweight=("bold" if not is_skip else "normal"),
                 zorder=4,
             )
 
         rx, ry = self.refill_xy
-        ax.add_patch(patches.Rectangle((rx - 0.5, ry - 0.38), 1.0, 0.76, facecolor="#1976d2", edgecolor="#0d47a1", alpha=0.90, zorder=3))
-        ax.text(rx, ry, "Refill", color="white", ha="center", va="center", fontsize=8, fontweight="bold", zorder=4)
+        ax.add_patch(patches.Rectangle((rx - 0.5, ry - 0.38), 1.0, 0.76, facecolor="#1976d2", edgecolor="#0d47a1", alpha=0.90, zorder=4))
+        ax.text(rx, ry, "Refill", color="white", ha="center", va="center", fontsize=8, fontweight="bold", zorder=5)
+
+        # Cancelled pre-replan paths (red dashed) + replan trigger stars
+        for ir, ev in enumerate(self.replan_events):
+            op = ev.get("old_path", [])
+            if len(op) >= 2:
+                ax.plot(
+                    [p[0] for p in op], [p[1] for p in op],
+                    color="#d32f2f", linestyle="--", linewidth=1.8, alpha=0.92, zorder=5,
+                    label=("Rute Batal (Pre-Replan)" if ir == 0 else None),
+                )
+            tx, ty = ev.get("trigger_xy", [0.0, 0.0])
+            ax.scatter(
+                tx, ty, c="#ffeb3b", edgecolors="#b71c1c", marker="*", s=160, linewidths=1.0, zorder=7,
+                label=("Titik Replan LiDAR" if ir == 0 else None),
+            )
 
         if self.odom_trail:
             xs = [p[0] for p in self.odom_trail]
             ys = [p[1] for p in self.odom_trail]
-            ax.plot(xs, ys, color="#111111", linewidth=2.0, zorder=4, label=f"Lintasan Optimal A* ({summary['global_capacitated_astar_m']} m)")
-            ax.scatter(xs[0], ys[0], c="#00e676", edgecolors="black", s=65, zorder=5, label="Start")
+            ax.plot(xs, ys, color="#111111", linewidth=2.0, zorder=6, label=f"Lintasan Aktual ({summary['total_actual_trail_m']:.2f} m)")
+            ax.scatter(xs[0], ys[0], c="#00e676", edgecolors="black", s=65, zorder=7, label="Start")
 
-        ax.legend(loc="lower right", fontsize=8.5, framealpha=0.92)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=3, fontsize=7.5, framealpha=0.95)
         fig.tight_layout()
-        fig.savefig(os.path.join(self.results_dir, "fig_1_orchard_astar_trajectory.png"))
+        fig.savefig(os.path.join(self.results_dir, "fig_1_orchard_astar_trajectory.png"), bbox_inches="tight")
         plt.close(fig)
 
-        # Figure 2: 3-Way Routing Benchmark (Naive vs Local Fixed A* vs Global Capacitated A*)
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.4, 4.3), dpi=300)
-        methods = ["Naive Fixed\nSweep", "Local Fixed\nOrder A*", "Global Capacitated\nA* + LOS (Ours)"]
+        # Figure 2: 3-Way Routing Benchmark & Compute Time (with replan events highlighted)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 4.4), dpi=300)
+        methods = ["Naive Fixed\nSweep", "Local Fixed\nOrder A*", f"Aktual A*\n({self.scenario_name})"]
         dists = [
             summary["naive_fixed_sweep_m"],
             summary["local_fixed_astar_m"],
-            summary["global_capacitated_astar_m"],
+            summary["total_actual_trail_m"],
         ]
         bars = ax1.bar(methods, dists, color=["#8c96a5", "#4c72b0", "#2ca02c"], edgecolor="black", linewidth=0.7)
         for b, d in zip(bars, dists):
-            ax1.text(b.get_x() + b.get_width() * 0.5, d + 1.5, f"{d:.2f} m", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
-        ax1.set_title("Perbandingan Total Lintasan (3 Koridor + Refill)")
+            ax1.text(b.get_x() + b.get_width() * 0.5, d + max(dists) * 0.015, f"{d:.2f} m", ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+        ax1.set_title(f"Perbandingan Total Lintasan ({n_corr} Koridor{cross_txt})")
         ax1.set_ylabel("Total Jarak Tempuh (m)")
-        ax1.set_ylim(0, max(dists) * 1.16)
+        ax1.set_ylim(0, max(dists) * 1.18)
         ax1.grid(axis="y", linestyle=":", alpha=0.5)
 
         legs = [f"L{l['leg_id']}" for l in self.nav_logs]
         comp_ms = [l["compute_time_ms"] for l in self.nav_logs]
-        ax2.bar(legs, comp_ms, color="#4c72b0", edgecolor="black", linewidth=0.6)
+        bar_cols = ["#ff7f0e" if l.get("replanned") else "#4c72b0" for l in self.nav_logs]
+        ax2.bar(legs, comp_ms, color=bar_cols, edgecolor="black", linewidth=0.6)
         ax2.axhline(50.0, color="red", linestyle="--", linewidth=1.2, label="Target Batas (< 50 ms)")
-        ax2.set_title("Waktu Komputasi A* per Segmen")
+        ax2.set_title("Waktu Komputasi A* per Segmen (Oranye = Ada Replan)")
         ax2.set_ylabel("Waktu Komputasi (ms)")
-        ax2.set_ylim(0, max(1.5, max(comp_ms) * 2.0))
+        ax2.set_ylim(0, max(2.0, max(comp_ms) * 2.0) if comp_ms else 5.0)
         ax2.legend(fontsize=8)
         ax2.grid(axis="y", linestyle=":", alpha=0.5)
 
@@ -582,9 +736,11 @@ class FSMLogger(Node):
         ts = [p[0] for p in self.tank_timeline]
         vols = [p[1] for p in self.tank_timeline]
         ax2.plot(ts, vols, marker="o", color="#1f77b4", linewidth=2.0, label="Volume Tangki 60 L")
+        avg_op = summary["avg_operation_time_per_tree_s"]
+        status_tag = "≤ 24 s" if avg_op <= 24.0 else "> 24 s (detour)"
         ax2.set_title(
-            f"Profil Tangki & Refill\n(Rata-rata: {summary['avg_operation_time_per_tree_s']:.2f} s/pohon ≤ 24 s)",
-            fontsize=10.5,
+            f"Profil Tangki & Refill\n(Rata-rata: {avg_op:.2f} s/pohon, {status_tag})",
+            fontsize=10.0,
         )
         ax2.set_xlabel("Waktu Simulasi (detik)")
         ax2.set_ylabel("Sisa Air Tangki (Liter)")
@@ -611,8 +767,8 @@ class FSMLogger(Node):
         m.scale.z = 0.28
         m.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=0.95)
         m.text = (
-            f"FSM: {self.state}\n"
-            f"Tank: {self.tank_l:.1f}/{self.tank_capacity_l:.0f} L | Done: {len(self.tree_logs)}/12"
+            f"FSM: {self.state} | {self.scenario_name}\n"
+            f"Tank: {self.tank_l:.1f}/{self.tank_capacity_l:.0f} L | Done: {len(self.tree_logs)}/{self.active_trees_total} | Replans: {len(self.replan_events)}"
         )
         ma.markers.append(m)
         self.hud_marker_pub.publish(ma)
@@ -687,8 +843,14 @@ class FSMLogger(Node):
         rf_txt.text = f"REFILL\n({self.refill_xy[0]:.2f}, {self.refill_xy[1]:.2f})"
         ma.markers.append(rf_txt)
 
-        # Yellow road centerline strips in RViz2
-        for cy in self.cfg["arena"]["corridors_y"]:
+        # Yellow road centerline strips in RViz2 (config-driven for 3row & 5row + center cross-aisle)
+        y_min_c = min(self.corridors_y)
+        y_max_c = max(self.corridors_y)
+        y_mid_c = 0.5 * (y_min_c + y_max_c)
+        y_span_c = (y_max_c - y_min_c) + 0.05
+        x_mid_c = 0.5 * (self.west_x + self.east_x)
+        x_span_c = (self.east_x - self.west_x) + 0.05
+        for cy in self.corridors_y:
             mid += 1
             cl = Marker()
             cl.header.frame_id = "odom"
@@ -697,15 +859,15 @@ class FSMLogger(Node):
             cl.id = mid
             cl.type = Marker.CUBE
             cl.action = Marker.ADD
-            cl.pose.position.x = 9.0
+            cl.pose.position.x = x_mid_c
             cl.pose.position.y = float(cy)
             cl.pose.position.z = 0.012
-            cl.scale.x = 14.55
+            cl.scale.x = x_span_c
             cl.scale.y = 0.06
             cl.scale.z = 0.005
             cl.color = ColorRGBA(r=0.96, g=0.86, b=0.16, a=0.95)
             ma.markers.append(cl)
-        for hx in self.cfg["arena"]["headlands_x"]:
+        for hx in self.headlands_x:
             mid += 1
             hl = Marker()
             hl.header.frame_id = "odom"
@@ -715,20 +877,21 @@ class FSMLogger(Node):
             hl.type = Marker.CUBE
             hl.action = Marker.ADD
             hl.pose.position.x = float(hx)
-            hl.pose.position.y = 6.80
+            hl.pose.position.y = y_mid_c
             hl.pose.position.z = 0.012
             hl.scale.x = 0.06
-            hl.scale.y = 8.85
+            hl.scale.y = y_span_c
             hl.scale.z = 0.005
             hl.color = ColorRGBA(r=0.96, g=0.86, b=0.16, a=0.95)
             ma.markers.append(hl)
 
-        # 12 High-detail Citrus Trees (neat soil base disc + trunk + canopy + fruits)
+        # Citrus Trees (neat soil base disc + trunk + canopy + fruits; DRY vs SKIP styled distinctly)
         for t in self.cfg["trees"]:
             h = float(t["height_m"])
             d = float(t["canopy_diam_m"])
             tx, ty = float(t["x"]), float(t["y"])
             can_z = h - 0.24 * d
+            is_skip = t["id"] in self.skipped_ids
 
             # Compact soil disc strictly inside planting bed
             mid += 1
@@ -745,7 +908,7 @@ class FSMLogger(Node):
             soil.scale.x = 0.52
             soil.scale.y = 0.52
             soil.scale.z = 0.01
-            soil.color = ColorRGBA(r=0.32, g=0.22, b=0.12, a=0.90)
+            soil.color = ColorRGBA(r=0.22, g=0.35, b=0.45, a=0.85) if is_skip else ColorRGBA(r=0.32, g=0.22, b=0.12, a=0.90)
             ma.markers.append(soil)
 
             # Trunk
@@ -782,7 +945,7 @@ class FSMLogger(Node):
             cn.scale.x = d
             cn.scale.y = d
             cn.scale.z = d * 0.68
-            cn.color = ColorRGBA(r=0.14, g=0.56, b=0.18, a=0.95)
+            cn.color = ColorRGBA(r=0.55, g=0.68, b=0.75, a=0.62) if is_skip else ColorRGBA(r=0.14, g=0.56, b=0.18, a=0.95)
             ma.markers.append(cn)
 
             # Lime fruits
@@ -801,7 +964,7 @@ class FSMLogger(Node):
             fr.scale.x = d
             fr.scale.y = d
             fr.scale.z = d * 0.68
-            fr.color = ColorRGBA(r=0.72, g=0.88, b=0.16, a=1.0)
+            fr.color = ColorRGBA(r=0.68, g=0.78, b=0.84, a=0.55) if is_skip else ColorRGBA(r=0.72, g=0.88, b=0.16, a=1.0)
             ma.markers.append(fr)
 
             # Floating coordinate signboard text in RViz2
@@ -817,8 +980,8 @@ class FSMLogger(Node):
             lbl.pose.position.y = ty
             lbl.pose.position.z = h + 0.38
             lbl.scale.z = 0.24
-            lbl.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=0.95)
-            lbl.text = f"{t['id']}\n({tx:.2f}, {ty:.2f})"
+            lbl.color = ColorRGBA(r=0.72, g=0.88, b=1.0, a=0.95) if is_skip else ColorRGBA(r=1.0, g=1.0, b=1.0, a=0.95)
+            lbl.text = f"{t['id']} [SKIP]" if is_skip else f"{t['id']} [DRY]\n({tx:.2f}, {ty:.2f})"
             ma.markers.append(lbl)
 
         self.world_marker_pub.publish(ma)
