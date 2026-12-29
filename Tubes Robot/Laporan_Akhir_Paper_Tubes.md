@@ -103,16 +103,17 @@ Dua lingkungan dunia lengkap dengan **4 dinding keliling** disiapkan:
 
 ### B. Implementasi Node ROS 2 dan Skrip Peluncuran Terpadu
 
-Seluruh logika ditulis dalam Python (`rclpy`) berformat baris LF dan dikemas ke enam modul utama:
+Seluruh logika ditulis dalam Python (`rclpy`) berformat baris LF dan dikemas ke tujuh modul utama:
 1. **`orchard_core.py`:** Perhitungan VRI neraca air tanah, IK/FK 2-DoF, grid *C-space* statis/dinamis (`is_on_detectable_road` + `protect_cell`), A\* dengan *tie-breaking* serta penghitung node Dijkstra, dan penjadwal DP (mendukung *refill* awal $k=0$) / *greedy* bebas pengali buatan.
-2. **`astar_nav.py`:** Node navigasi ortogonal berbasis *sim-clock*, filter pantulan `/scan` LiDAR tepi jalan, rem darurat (`RECOVER_BACK`), pencegahan *loop* `[REPLAN FAILED]` (maks 3× percobaan), dan telemetri jarak aktual tiap segmen.
+2. **`astar_nav.py`:** Node navigasi ortogonal berbasis *sim-clock*, filter pantulan `/scan` LiDAR tepi jalan, rem darurat (`RECOVER_BACK`), pencegahan *loop* `[REPLAN FAILED]` (maks 3× percobaan), telemetri jarak aktual tiap segmen, dan publikasi overlay rute (`/path_overlay`).
 3. **`dual_arm_ik.py`:** Node penggerak 6 sendi (termasuk *leveling wrist*) dengan timing delta terkoreksi dan sinkronisasi `/joint_states` aktual sebelum menyemprot maupun *stow*.
 4. **`dynamic_obstacle_manager.py`:** Memantau zona pemicu robot dan memunculkan peti rintangan (`dyn_obs_1`, `dyn_obs_2`) via layanan `/spawn_entity` pada Gazebo serta penanda RViz2.
 5. **`sim_kinematic_bridge.py`:** Jembatan kinematik $50\text{ Hz}$ (6 sendi) untuk pengujian cepat RViz2/*headless*, dilengkapi *raycast* sintetis 2D *slab intersection* ke `/scan` ($10\text{ Hz}$, `121` sinar).
 6. **`fsm_logger.py`:** Pengatur state FSM berbasis *sim-clock*, *startup handshake*, integrator katup solenoid, penanganan *auto-exit* bersih tanpa *deadlock*, perekam CSV/JSON, dan generator 4 grafik Matplotlib otomatis.
+7. **`path_visualizer.py`:** Memproyeksikan pita jalur *visual-only* tanpa `<collision>` langsung pada Gazebo 11 (hijau solid rute aktif A\*, merah putus-putus rute batal saat *replan*, dan *beacon* biru-cyan titik tujuan) beserta label target RViz2 agar lintasan *real-time* dapat diamati tanpa mengganggu fisika maupun LiDAR.
 
 Keempat skenario dapat dijalankan langsung memakai satu argumen peluncuran:
-- Gazebo 11 3D + RViz2 berdampingan: `ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=5row_dynamic rviz:=true`
+- Gazebo 11 3D + RViz2 berdampingan: `ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=5row_dynamic rviz:=true show_paths:=true`
 - Mode ringan RViz2: `ros2 launch dual_arm_orchard orchard_rviz.launch.py scenario:=5row_selective`
 
 ---
