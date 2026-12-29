@@ -114,6 +114,14 @@ def _launch_setup(context, *args, **kwargs):
         output="screen",
     )
 
+    path_viz = Node(
+        package="dual_arm_orchard",
+        executable="path_visualizer.py",
+        parameters=[{"use_gazebo": True, "use_sim_time": True}],
+        condition=IfCondition(LaunchConfiguration("show_paths")),
+        output="screen",
+    )
+
     rviz2 = Node(
         package="rviz2",
         executable="rviz2",
@@ -139,6 +147,7 @@ def _launch_setup(context, *args, **kwargs):
         astar_nav,
         dual_arm_ik,
         fsm_logger,
+        path_viz,
         rviz2,
         shutdown_on_finish,
     ]
@@ -158,6 +167,7 @@ def generate_launch_description():
         DeclareLaunchArgument("scenario", default_value="3row"),
         DeclareLaunchArgument("gui", default_value="true"),
         DeclareLaunchArgument("rviz", default_value="false"),
+        DeclareLaunchArgument("show_paths", default_value="true"),
         DeclareLaunchArgument("auto_exit", default_value="false"),
         DeclareLaunchArgument("results_dir", default_value=default_results),
         OpaqueFunction(function=_launch_setup),

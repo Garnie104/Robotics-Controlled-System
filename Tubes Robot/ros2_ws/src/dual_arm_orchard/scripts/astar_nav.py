@@ -6,6 +6,7 @@ Node Navigasi A* (Orthogonal Road-Centered 0.25m C-space)
 Uses ROS 2 simulation clock and genuine 2D LiDAR (/scan) obstacle detection.
 """
 
+import copy
 import json
 import math
 import os
@@ -13,6 +14,7 @@ import os
 import yaml
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point, PoseStamped, Twist
 from nav_msgs.msg import Odometry, Path
@@ -65,6 +67,9 @@ class AStarNavigator(Node):
         self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self.path_pub = self.create_publisher(Path, "/astar_path", 10)
         self.old_path_pub = self.create_publisher(Path, "/astar_path_old", 10)
+        self.alt_path_pub = self.create_publisher(Path, "/astar_path_alt", 10)
+        overlay_qos = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.overlay_pub = self.create_publisher(String, "/path_overlay", overlay_qos)
         self.explored_pub = self.create_publisher(MarkerArray, "/astar_explored", 10)
         self.dyn_cells_pub = self.create_publisher(MarkerArray, "/dynamic_blocked_cells", 10)
         self.status_pub = self.create_publisher(String, "/nav_status", 10)
@@ -228,6 +233,12 @@ class AStarNavigator(Node):
         self._publish_explored(plan.get("explored_cells", []))
         self._publish_dynamic_blocked_cells()
 
+        active_pts = [(self.x, self.y)] + list(self.waypoints)
+        old_len_m = sum(math.hypot(old_pts[i + 1][0] - old_pts[i][0], old_pts[i + 1][1] - old_pts[i][1]) for i in range(len(old_pts) - 1))
+        alt_pts, alt_len_m = self._compute_alternate_path((self.x, self.y), (gx, gy), active_pts, plan["length_m"])
+        self._publish_path_on(self.alt_path_pub, alt_pts)
+        self._publish_overlay("REPLAN", gid, (gx, gy), active_pts, plan["length_m"], alt_pts, alt_len_m, old_pts, old_len_m)
+
         msg = String()
         msg.data = json.dumps({
             "status": "REPLANNED",
@@ -288,6 +299,14 @@ class AStarNavigator(Node):
 
         self._publish_path(waypoints)
         self._publish_explored(plan.get("explored_cells", []))
+        # Clear cancelled red route from previous leg and publish live alternate comparison route
+        self._publish_path_on(self.old_path_pub, [])
+        active_pts = [(self.x, self.y)] + list(waypoints)
+        alt_pts, alt_len_m = self._compute_alternate_path((self.x, self.y), (gx, gy), active_pts, plan["length_m"])
+        self._publish_path_on(self.alt_path_pub, alt_pts)
+        self._publish_overlay("NEW_GOAL", goal_id, (gx, gy), active_pts, plan["length_m"], alt_pts, alt_len_m, [], None)
+        if alt_len_m is not None:
+            self.get_logger().info(f"[PATH COMPARE] {goal_id}: A*={plan['length_m']:.2f} m vs Alt={alt_len_m:.2f} m (+{alt_len_m - plan['length_m']:.2f} m)")
         self._publish_status(
             "MOVING",
             goal_id,
@@ -315,6 +334,98 @@ class AStarNavigator(Node):
 
     def _publish_path(self, waypoints):
         self._publish_path_on(self.path_pub, [(self.x, self.y)] + list(waypoints))
+
+    def _compute_alternate_path(self, start_xy, goal_xy, primary_pts, primary_len_m):
+        """Read-only penalty-grid search for a genuinely distinct alternate route (for visual comparison only)."""
+        if len(primary_pts) < 2:
+            return [], None
+
+        alt_grid = copy.copy(self.grid)
+        alt_grid.soft_cost = [row[:] for row in self.grid.soft_cost]
+
+        # Penalize the interior of the active path (away from start & goal) so A* must pick another corridor
+        penalized_any = False
+        for i in range(len(primary_pts) - 1):
+            x0, y0 = primary_pts[i]
+            x1, y1 = primary_pts[i + 1]
+            seg_len = math.hypot(x1 - x0, y1 - y0)
+            steps = max(2, int(math.ceil(seg_len / (self.grid.res * 0.5))))
+            for s in range(steps + 1):
+                t = s / float(steps)
+                px = x0 + t * (x1 - x0)
+                py = y0 + t * (y1 - y0)
+                if math.hypot(px - start_xy[0], py - start_xy[1]) < 1.25:
+                    continue
+                if math.hypot(px - goal_xy[0], py - goal_xy[1]) < 1.25:
+                    continue
+                c0, r0 = self.grid.world_to_grid(px, py)
+                for dr in range(-2, 3):
+                    nr = r0 + dr
+                    if not (0 <= nr < self.grid.rows):
+                        continue
+                    for dc in range(-2, 3):
+                        nc = c0 + dc
+                        if not (0 <= nc < self.grid.cols):
+                            continue
+                        if math.hypot(dc * self.grid.res, dr * self.grid.res) <= 0.50:
+                            alt_grid.soft_cost[nr][nc] += 12.0
+                            penalized_any = True
+
+        if not penalized_any:
+            return [], None
+
+        alt = alt_grid.plan_astar(start_xy, goal_xy, smooth=True, use_heuristic=True)
+        if not alt["waypoints"]:
+            return [], None
+
+        alt_pts = [start_xy] + list(alt["waypoints"])
+        # Ensure the alternate route genuinely deviates onto a different corridor (>= 1.2 m apart somewhere)
+        def _pt_to_poly_dist(p, poly):
+            best = float("inf")
+            for j in range(len(poly) - 1):
+                ax, ay = poly[j]
+                bx, by = poly[j + 1]
+                vx, vy = bx - ax, by - ay
+                denom = vx * vx + vy * vy
+                if denom < 1e-9:
+                    d = math.hypot(p[0] - ax, p[1] - ay)
+                else:
+                    u = max(0.0, min(1.0, ((p[0] - ax) * vx + (p[1] - ay) * vy) / denom))
+                    d = math.hypot(p[0] - (ax + u * vx), p[1] - (ay + u * vy))
+                if d < best:
+                    best = d
+            return best
+
+        max_dev = 0.0
+        for i in range(len(alt_pts) - 1):
+            x0, y0 = alt_pts[i]
+            x1, y1 = alt_pts[i + 1]
+            steps = max(2, int(math.ceil(math.hypot(x1 - x0, y1 - y0) / 0.5)))
+            for s in range(steps + 1):
+                t = s / float(steps)
+                d = _pt_to_poly_dist((x0 + t * (x1 - x0), y0 + t * (y1 - y0)), primary_pts)
+                if d > max_dev:
+                    max_dev = d
+
+        if max_dev < 1.20 or alt["length_m"] > max(primary_len_m * 3.0, 55.0):
+            return [], None
+        return alt_pts, float(alt["length_m"])
+
+    def _publish_overlay(self, event, goal_id, goal_xy, active_pts, active_len_m, alt_pts, alt_len_m, old_pts, old_len_m):
+        payload = {
+            "event": event,
+            "goal_id": goal_id,
+            "goal_xy": ([round(float(goal_xy[0]), 3), round(float(goal_xy[1]), 3)] if goal_xy else None),
+            "active_path": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in active_pts],
+            "active_len_m": round(float(active_len_m), 3),
+            "alt_path": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in alt_pts],
+            "alt_len_m": (round(float(alt_len_m), 3) if alt_len_m is not None else None),
+            "old_path": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in old_pts],
+            "old_len_m": (round(float(old_len_m), 3) if old_len_m is not None else None),
+        }
+        msg = String()
+        msg.data = json.dumps(payload)
+        self.overlay_pub.publish(msg)
 
     def _publish_explored(self, explored_cells):
         ma = MarkerArray()
@@ -432,6 +543,10 @@ class AStarNavigator(Node):
                 self.nav_state = "IDLE"
                 self.active_goal = None
                 self._publish_status("ARRIVED", gid, actual_leg_dist_m=self.current_leg_dist_traveled)
+                self._publish_path_on(self.path_pub, [])
+                self._publish_path_on(self.alt_path_pub, [])
+                self._publish_path_on(self.old_path_pub, [])
+                self._publish_overlay("CLEAR", gid, None, [], 0.0, [], None, [], None)
                 return
             omega = max(-1.1, min(1.1, 2.0 * yaw_err))
             if abs(omega) < 0.10:

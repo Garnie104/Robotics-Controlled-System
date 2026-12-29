@@ -76,6 +76,13 @@ def _launch_setup(context, *args, **kwargs):
         output="screen",
     )
 
+    path_viz = Node(
+        package="dual_arm_orchard",
+        executable="path_visualizer.py",
+        parameters=[{"use_gazebo": False}],
+        output="screen",
+    )
+
     rviz2 = Node(
         package="rviz2",
         executable="rviz2",
@@ -99,6 +106,7 @@ def _launch_setup(context, *args, **kwargs):
         astar_nav,
         dual_arm_ik,
         fsm_logger,
+        path_viz,
         rviz2,
         shutdown_on_finish,
     ]

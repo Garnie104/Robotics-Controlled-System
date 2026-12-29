@@ -26,6 +26,7 @@ install(PROGRAMS
   scripts/fsm_logger.py
   scripts/sim_kinematic_bridge.py
   scripts/dynamic_obstacle_manager.py
+  scripts/path_visualizer.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
