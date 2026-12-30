@@ -187,6 +187,30 @@ class OrchardGrid:
                             added = True
         return added
 
+    def clear_dynamic_cell(self, c: int, r: int) -> bool:
+        """Restore a single dynamically marked cell back to its static occupancy state."""
+        if not (0 <= c < self.cols and 0 <= r < self.rows):
+            return False
+        if (c, r) not in self.dynamic_cells:
+            return False
+        self.dynamic_cells.discard((c, r))
+        self.dynamic_grid[r][c] = 0
+        self.grid[r][c] = self.static_grid[r][c]
+        return True
+
+    def rebuild_dynamic_obstacles(self, raw_hits, inflation_r: float = None, protect_cell=None) -> bool:
+        """Reset dynamic layer to static_grid and re-inflate all surviving raw hit points.
+        Prevents grazing rays from stripping safety inflation around still-present obstacles.
+        Returns True if the occupied dynamic cell set changed.
+        """
+        prev_cells = set(self.dynamic_cells)
+        self.dynamic_grid = [[0 for _ in range(self.cols)] for _ in range(self.rows)]
+        self.dynamic_cells = set()
+        self.grid = [row[:] for row in self.static_grid]
+        for wx, wy in raw_hits:
+            self.add_dynamic_obstacle_world(wx, wy, inflation_r=inflation_r, protect_cell=protect_cell)
+        return self.dynamic_cells != prev_cells
+
     def is_segment_blocked(self, p0, p1) -> bool:
         """Check whether segment p0->p1 intersects any currently blocked (static or dynamic) cell."""
         dist = math.hypot(p1[0] - p0[0], p1[1] - p0[1])

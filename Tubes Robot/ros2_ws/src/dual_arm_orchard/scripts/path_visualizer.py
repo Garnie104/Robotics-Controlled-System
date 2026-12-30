@@ -136,6 +136,123 @@ def make_beacon_sdf(name, gx, gy):
 </sdf>"""
 
 
+def make_watered_tree_sdf(name, tx, ty, height_m):
+    """Visual-only aqua-emerald wet-soil ring + bright green beacon orb above a watered tree."""
+    segs = []
+    radius = 0.58
+    n_seg = 12
+    for i in range(n_seg):
+        a0 = 2.0 * math.pi * i / n_seg
+        a1 = 2.0 * math.pi * (i + 1) / n_seg
+        am = 0.5 * (a0 + a1)
+        seg_len = 2.0 * radius * math.sin(math.pi / n_seg) + 0.02
+        px = tx + radius * math.cos(am)
+        py = ty + radius * math.sin(am)
+        yaw = am + math.pi * 0.5
+        segs.append(f"""      <visual name="wet_ring_{i}">
+        <cast_shadows>false</cast_shadows>
+        <pose>{px:.3f} {py:.3f} 0.026 0 0 {yaw:.4f}</pose>
+        <geometry><box><size>{seg_len:.3f} 0.09 0.024</size></box></geometry>
+        <material>
+          <ambient>0.0 0.95 0.55 1.0</ambient>
+          <diffuse>0.0 0.95 0.55 1.0</diffuse>
+          <emissive>0.0 0.65 0.35 1.0</emissive>
+        </material>
+      </visual>""")
+    orb_z = float(height_m) + 0.42
+    stem_z = float(height_m) + 0.16
+    segs.append(f"""      <visual name="stem">
+        <cast_shadows>false</cast_shadows>
+        <pose>{tx:.3f} {ty:.3f} {stem_z:.3f} 0 0 0</pose>
+        <geometry><cylinder><radius>0.04</radius><length>0.46</length></cylinder></geometry>
+        <material>
+          <ambient>0.10 0.95 0.30 1.0</ambient>
+          <diffuse>0.10 0.95 0.30 1.0</diffuse>
+          <emissive>0.05 0.65 0.20 1.0</emissive>
+        </material>
+      </visual>
+      <visual name="orb">
+        <cast_shadows>false</cast_shadows>
+        <pose>{tx:.3f} {ty:.3f} {orb_z:.3f} 0 0 0</pose>
+        <geometry><sphere><radius>0.16</radius></sphere></geometry>
+        <material>
+          <ambient>0.10 1.0 0.28 1.0</ambient>
+          <diffuse>0.10 1.0 0.28 1.0</diffuse>
+          <emissive>0.08 0.80 0.20 1.0</emissive>
+        </material>
+      </visual>""")
+    return f"""<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="{name}">
+    <static>true</static>
+    <link name="link">
+{chr(10).join(segs)}
+    </link>
+  </model>
+</sdf>"""
+
+
+def make_tank_bar_sdf(name, rx, ry, ratio):
+    """Visual-only 3D water tank level bar floating above the robot (above LiDAR plane!)."""
+    ratio = max(0.0, min(1.0, float(ratio)))
+    if ratio > 0.50:
+        r, g, b = 0.08, 0.78, 1.0
+    elif ratio > 0.25:
+        r, g, b = 1.0, 0.82, 0.12
+    else:
+        r, g, b = 1.0, 0.20, 0.12
+
+    bar_len = 0.84
+    bar_w = 0.16
+    bar_h = 0.08
+    z_bar = 1.08
+    fill_len = max(0.02, bar_len * ratio)
+    fill_cx = rx - 0.5 * (bar_len - fill_len)
+
+    ticks = []
+    for frac in (0.25, 0.50, 0.75):
+        tx = rx - 0.5 * bar_len + frac * bar_len
+        ticks.append(f"""      <visual name="tick_{int(frac*100)}">
+        <cast_shadows>false</cast_shadows>
+        <pose>{tx:.3f} {ry:.3f} {z_bar + 0.048:.3f} 0 0 0</pose>
+        <geometry><box><size>0.020 {bar_w + 0.02:.3f} 0.015</size></box></geometry>
+        <material>
+          <ambient>1.0 1.0 1.0 1.0</ambient>
+          <diffuse>1.0 1.0 1.0 1.0</diffuse>
+          <emissive>0.7 0.7 0.7 1.0</emissive>
+        </material>
+      </visual>""")
+
+    return f"""<?xml version="1.0"?>
+<sdf version="1.6">
+  <model name="{name}">
+    <static>true</static>
+    <link name="link">
+      <visual name="bg">
+        <cast_shadows>false</cast_shadows>
+        <pose>{rx:.3f} {ry:.3f} {z_bar:.3f} 0 0 0</pose>
+        <geometry><box><size>{bar_len + 0.06:.3f} {bar_w + 0.05:.3f} {bar_h:.3f}</size></box></geometry>
+        <material>
+          <ambient>0.10 0.12 0.16 1.0</ambient>
+          <diffuse>0.10 0.12 0.16 1.0</diffuse>
+        </material>
+      </visual>
+      <visual name="fill">
+        <cast_shadows>false</cast_shadows>
+        <pose>{fill_cx:.3f} {ry:.3f} {z_bar + 0.012:.3f} 0 0 0</pose>
+        <geometry><box><size>{fill_len:.3f} {bar_w:.3f} {bar_h:.3f}</size></box></geometry>
+        <material>
+          <ambient>{r:.2f} {g:.2f} {b:.2f} 1.0</ambient>
+          <diffuse>{r:.2f} {g:.2f} {b:.2f} 1.0</diffuse>
+          <emissive>{r*0.75:.2f} {g*0.75:.2f} {b*0.75:.2f} 1.0</emissive>
+        </material>
+      </visual>
+{chr(10).join(ticks)}
+    </link>
+  </model>
+</sdf>"""
+
+
 class PathVisualizer(Node):
     LAYERS = ("viz_active_path", "viz_old_path", "viz_target_beacon")
 
@@ -148,15 +265,19 @@ class PathVisualizer(Node):
 
         qos = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/path_overlay", self._overlay_cb, qos)
+        self.create_subscription(String, "/mission_viz_state", self._viz_state_cb, qos)
 
         # Spawn-new-then-delete-old state per layer using unique monotonic model names
         self.spawn_cli = None
         self.del_cli = None
         self._busy = False
         self._counter = 0
-        self._pending = {}       # layer_key -> ("SET", builder_fn) or ("CLEAR", None)
+        self._pending = {}       # layer_key -> builder_fn or None
         self._active_name = {}   # layer_key -> currently spawned unique Gazebo model name
         self._to_delete = []     # old Gazebo model names queued for cleanup
+        self._watered_spawned = set()
+        self._watered_pending = []  # list of (tree_id, x, y, height_m)
+        self._last_tank_draw = None  # (tank_l, rx, ry, wall_t)
 
         if self.use_gazebo:
             from gazebo_msgs.srv import DeleteEntity, SpawnEntity
@@ -167,8 +288,59 @@ class PathVisualizer(Node):
             self.create_timer(0.08, self._pump_queue)
 
         self.get_logger().info(
-            f"path_visualizer ready (use_gazebo={self.use_gazebo}, single active green path + red replan + beacon)."
+            f"path_visualizer ready (use_gazebo={self.use_gazebo}, green path + red replan + beacon + watered trees + tank gauge)."
         )
+
+    def _viz_state_cb(self, msg: String):
+        if not self.use_gazebo:
+            return
+        try:
+            data = json.loads(msg.data)
+        except Exception as exc:
+            self.get_logger().warn(f"Invalid /mission_viz_state JSON: {exc}")
+            return
+
+        # 1) Sync persistent watered-tree markers (spawn newly watered, delete re-dried trees!)
+        current_watered_ids = set()
+        for wt in data.get("watered_trees", []):
+            tid = str(wt.get("id", ""))
+            if not tid:
+                continue
+            current_watered_ids.add(tid)
+            if tid not in self._watered_spawned:
+                self._watered_spawned.add(tid)
+                self._watered_pending.append((
+                    tid,
+                    float(wt["x"]),
+                    float(wt["y"]),
+                    float(wt.get("height_m", 1.0)),
+                ))
+        for stale_tid in list(self._watered_spawned - current_watered_ids):
+            self._watered_spawned.discard(stale_tid)
+            self._watered_pending = [w for w in self._watered_pending if w[0] != stale_tid]
+            self._to_delete.append(f"viz_watered_{stale_tid}")
+
+        # 2) Throttle live tank gauge bar updates above robot (~2 Hz / meaningful move or level change)
+        tank_l = float(data.get("tank_l", 0.0))
+        cap_l = max(float(data.get("tank_capacity_l", 60.0)), 1e-6)
+        rx = float(data.get("robot_x", 0.0))
+        ry = float(data.get("robot_y", 0.0))
+        ratio = max(0.0, min(1.0, tank_l / cap_l))
+        now_w = self.get_clock().now().nanoseconds * 1e-9
+
+        should_draw = False
+        if self._last_tank_draw is None:
+            should_draw = True
+        else:
+            prev_l, prev_x, prev_y, prev_t = self._last_tank_draw
+            moved = math.hypot(rx - prev_x, ry - prev_y)
+            if abs(tank_l - prev_l) >= 0.5 or (moved >= 0.35 and (now_w - prev_t) >= 0.35):
+                should_draw = True
+        if should_draw:
+            self._last_tank_draw = (tank_l, rx, ry, now_w)
+            self._pending["viz_tank_bar"] = (
+                lambda n, x=rx, y=ry, rt=ratio: make_tank_bar_sdf(n, x, y, rt)
+            )
 
     def _overlay_cb(self, msg: String):
         try:
@@ -271,7 +443,23 @@ class PathVisualizer(Node):
         if not self.spawn_cli.service_is_ready() or not self.del_cli.service_is_ready():
             return
 
-        # Prioritize spawning new active path / beacon / old path BEFORE deleting retired models
+        # Prioritize persistent watered-tree markers first (spawned once each!)
+        if self._watered_pending:
+            tid, tx, ty, th = self._watered_pending.pop(0)
+            model_name = f"viz_watered_{tid}"
+            xml = make_watered_tree_sdf(model_name, tx, ty, th)
+            self._busy = True
+            sreq = self._SpawnEntity.Request()
+            sreq.name = model_name
+            sreq.xml = xml
+            sreq.initial_pose.position.x = 0.0
+            sreq.initial_pose.position.y = 0.0
+            sreq.initial_pose.position.z = 0.0
+            fut = self.spawn_cli.call_async(sreq)
+            fut.add_done_callback(lambda _f: self._after_delete())
+            return
+
+        # Prioritize spawning new active path / beacon / old path / tank bar BEFORE deleting retired models
         if self._pending:
             layer = next(iter(self._pending.keys()))
             builder = self._pending.pop(layer)

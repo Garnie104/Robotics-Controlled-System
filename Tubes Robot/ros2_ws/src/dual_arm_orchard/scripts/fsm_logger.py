@@ -49,10 +49,16 @@ class FSMLogger(Node):
         self.declare_parameter("map_file", default_map)
         self.declare_parameter("results_dir", default_results)
         self.declare_parameter("auto_exit", False)
+        self.declare_parameter("continuous", False)
+        self.declare_parameter("evaporation_rate_pct_per_s", 0.0)
 
         map_file = self.get_parameter("map_file").get_parameter_value().string_value
         self.results_dir = self.get_parameter("results_dir").get_parameter_value().string_value
         self.auto_exit = self.get_parameter("auto_exit").get_parameter_value().bool_value
+        self.continuous_mode = self.get_parameter("continuous").get_parameter_value().bool_value
+        self.evaporation_rate = max(
+            0.0, self.get_parameter("evaporation_rate_pct_per_s").get_parameter_value().double_value
+        )
         os.makedirs(self.results_dir, exist_ok=True)
 
         with open(map_file, "r", encoding="utf-8") as f:
@@ -142,19 +148,44 @@ class FSMLogger(Node):
         self.replan_nodes_total = 0
         self.replan_dijkstra_nodes_total = 0
         self.failed_stops = []
+        self.permanently_failed_stops = []
+        self.deferred_stops_history = []
+        self.retry_counts = {}
+        self.max_stop_retries = 3
+        self.retry_wait_until = None
         self.active_dyn_obstacles = []
+        self.watered_trees_viz = []
+        self._last_viz_sig = None
+
+        # Live soil moisture state (supports /set_tree_moisture & optional gradual evaporation)
+        self.live_trees = {}
+        self.stop_idx_by_coord = {}
+        for idx, s in enumerate(self.stops):
+            key = (round(float(s["x"]), 3), round(float(s["y"]), 3))
+            self.stop_idx_by_coord[key] = idx
+        for idx, raw_t in enumerate(self.cfg["trees"]):
+            t_copy = dict(raw_t)
+            t_copy.update(compute_tree_water_requirement(t_copy))
+            t_copy["needs_water"] = (t_copy["dose_l"] > 0.05)
+            t_copy["evap_factor"] = 0.85 + 0.30 * ((idx * 37) % 10) / 9.0
+            self.live_trees[t_copy["id"]] = t_copy
+        self._last_evap_t = None
+        self._cancel_pending_stop_id = None
 
         # Publishers & Subscribers
         self.goal_pub = self.create_publisher(PoseStamped, "/nav_goal", 10)
+        self.cancel_pub = self.create_publisher(String, "/nav_cancel", 10)
         self.arm_cmd_pub = self.create_publisher(String, "/arm_command", 10)
         marker_qos = QoSProfile(depth=5, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.world_marker_pub = self.create_publisher(MarkerArray, "/orchard_markers", marker_qos)
         self.hud_marker_pub = self.create_publisher(MarkerArray, "/hud_markers", 10)
+        self.viz_state_pub = self.create_publisher(String, "/mission_viz_state", marker_qos)
 
         self.create_subscription(Odometry, "/odom", self._odom_cb, 20)
         self.create_subscription(String, "/nav_status", self._nav_status_cb, 10)
         self.create_subscription(String, "/arm_status", self._arm_status_cb, 10)
         self.create_subscription(String, "/dynamic_obstacles", self._dyn_obs_cb, marker_qos)
+        self.create_subscription(String, "/set_tree_moisture", self._set_moisture_cb, 10)
 
         self._publish_orchard_markers()
         self.fsm_timer = self.create_timer(0.05, self._fsm_tick)  # 20 Hz for closed-loop VRI flow integration
@@ -176,6 +207,203 @@ class FSMLogger(Node):
             self.active_dyn_obstacles = json.loads(msg.data)
         except Exception:
             pass
+
+    def _stop_coord_key(self, t: dict):
+        return (round(float(t["stop_x"]), 3), round(float(t["stop_y"]), 3))
+
+    def _ensure_stop_for_coord(self, key):
+        if key in self.stop_idx_by_coord:
+            return self.stop_idx_by_coord[key]
+        sample = next(t for t in self.live_trees.values() if self._stop_coord_key(t) == key)
+        idx = len(self.stops)
+        stop_entry = {
+            "stop_id": f"STOP_{idx + 1}",
+            "x": key[0],
+            "y": key[1],
+            "yaw": 0.0,
+            "corridor": int(sample["corridor"]),
+            "trees": [],
+            "required_l": 0.0,
+        }
+        self.stops.append(stop_entry)
+        self.stop_idx_by_coord[key] = idx
+        return idx
+
+    def _refresh_stop_trees(self, stop_idx: int):
+        stop = self.stops[stop_idx]
+        key = (round(float(stop["x"]), 3), round(float(stop["y"]), 3))
+        dry_trees = []
+        total_l = 0.0
+        for t in self.live_trees.values():
+            if self._stop_coord_key(t) == key and float(t.get("dose_l", 0.0)) > 0.05:
+                dry_trees.append(dict(t))
+                total_l += float(t["dose_l"])
+        stop["trees"] = dry_trees
+        stop["required_l"] = round(total_l, 3)
+        return stop
+
+    def _apply_tree_moisture(self, tid: str, new_moisture_pct: float, source: str = "MANUAL"):
+        if tid not in self.live_trees:
+            self.get_logger().warn(f"[MOISTURE] Unknown tree ID '{tid}'.")
+            return
+        t = self.live_trees[tid]
+        clamped = max(20.0, min(50.0, float(new_moisture_pct))) if source == "MANUAL" else max(28.5, min(45.0, float(new_moisture_pct)))
+        t["soil_moisture_pct"] = round(clamped, 2)
+        t.update(compute_tree_water_requirement(t))
+        needs_water = (t["dose_l"] > 0.05)
+        t["needs_water"] = needs_water
+
+        key = self._stop_coord_key(t)
+        stop_idx = self._ensure_stop_for_coord(key)
+        stop = self._refresh_stop_trees(stop_idx)
+        stop_id = stop["stop_id"]
+
+        if needs_water:
+            if t["dose_l"] > self.tank_capacity_l:
+                self.get_logger().warn(
+                    f"[MOISTURE] {tid} dose {t['dose_l']:.1f} L exceeds tank capacity {self.tank_capacity_l:.1f} L; ignoring."
+                )
+                return
+            # Remove green watered marker so tree visually reverts to needing water
+            self.watered_trees_viz = [w for w in self.watered_trees_viz if w["id"] != tid]
+            self.skipped_ids.discard(tid)
+            self.permanently_failed_stops = [s for s in self.permanently_failed_stops if s != stop_id]
+            self.retry_counts.pop(stop_id, None)
+
+            # Queue stop if not already pending in remaining schedule
+            already_queued = any(
+                it.get("type") == "STOP" and it.get("stop_idx") == stop_idx
+                for it in self.schedule[self.sched_idx:]
+            )
+            if not already_queued:
+                self.schedule.append({
+                    "type": "STOP",
+                    "stop_idx": stop_idx,
+                    "goal_id": stop_id,
+                    "x": stop["x"],
+                    "y": stop["y"],
+                    "yaw": stop["yaw"],
+                })
+            self.active_trees_total = sum(
+                1 for x in self.live_trees.values() if x["needs_water"]
+            ) + len(self.watered_trees_viz)
+            self.get_logger().info(
+                f"[{source} MOISTURE] {tid} -> {t['soil_moisture_pct']:.1f}% "
+                f"(needs {t['dose_l']:.2f} L at {stop_id})."
+            )
+            if self.state == "STANDBY" and not self.mission_done:
+                self.stop_start_t = None
+                self.state = "DISPATCH_NEXT"
+        else:
+            self.skipped_ids.add(tid)
+            # If actively spraying this exact tree, shut its valve immediately
+            if self.state == "SPRAY_VIRTUAL":
+                for v in self.active_valves:
+                    if v["tree"]["id"] == tid and v["valve_open"]:
+                        v["valve_open"] = False
+                        v["tail_rem_s"] = 0.0
+                        self.get_logger().warn(f"[{source} MOISTURE] {tid} now moist; closing valve early.")
+
+            # If stop has no remaining dry trees, cancel mid-way or drop from future queue
+            if not stop["trees"]:
+                cur_item = self.schedule[self.sched_idx] if self.sched_idx < len(self.schedule) else None
+                if (
+                    self.state == "NAV_TO_TREE"
+                    and cur_item is not None
+                    and cur_item.get("type") == "STOP"
+                    and cur_item.get("stop_idx") == stop_idx
+                ):
+                    self._cancel_pending_stop_id = stop_id
+                    self.cancel_pub.publish(String(data=f"{tid} moisture={t['soil_moisture_pct']:.1f}%"))
+                    if self.pending_nav_leg is not None:
+                        self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
+                        self.pending_nav_leg["status"] = "CANCELLED"
+                        self.nav_logs.append(self.pending_nav_leg)
+                        self.pending_nav_leg = None
+                    self.stop_start_t = None
+                    self.sched_idx += 1
+                    self.state = "DISPATCH_NEXT"
+                    self.get_logger().warn(
+                        f"[{source} MOISTURE] {tid} -> {t['soil_moisture_pct']:.1f}% (no water needed); "
+                        f"cancelling {stop_id} mid-way."
+                    )
+                else:
+                    # Drop future occurrences of this stop cleanly
+                    before = self.schedule[:self.sched_idx + 1]
+                    after = [
+                        it for it in self.schedule[self.sched_idx + 1:]
+                        if not (it.get("type") == "STOP" and it.get("stop_idx") == stop_idx)
+                    ]
+                    if len(after) < len(self.schedule[self.sched_idx + 1:]):
+                        self.schedule = before + after
+                        self.get_logger().info(
+                            f"[{source} MOISTURE] {tid} -> {t['soil_moisture_pct']:.1f}%; removed future {stop_id}."
+                        )
+            else:
+                self.get_logger().info(
+                    f"[{source} MOISTURE] {tid} -> {t['soil_moisture_pct']:.1f}% (skipped; {stop_id} still has {len(stop['trees'])} dry tree(s))."
+                )
+        self._publish_viz_state(force=True)
+
+    def _set_moisture_cb(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except Exception as exc:
+            self.get_logger().warn(f"[MOISTURE] Invalid JSON: {exc}")
+            return
+
+        if data.get("action") == "STOP_MISSION":
+            self.continuous_mode = False
+            self.evaporation_rate = 0.0
+            if not self.mission_done:
+                self._finalize_mission()
+            return
+
+        if "evaporation_rate" in data:
+            self.evaporation_rate = max(0.0, float(data["evaporation_rate"]))
+            self._last_evap_t = self._now_s()
+            self.get_logger().info(f"[EVAP] Evaporation rate set to {self.evaporation_rate:.3f} %/s.")
+
+        if "trees" in data and isinstance(data["trees"], list):
+            for entry in data["trees"]:
+                if "id" in entry and "moisture_pct" in entry:
+                    self._apply_tree_moisture(str(entry["id"]), float(entry["moisture_pct"]), source="MANUAL")
+        elif "id" in data and "moisture_pct" in data:
+            self._apply_tree_moisture(str(data["id"]), float(data["moisture_pct"]), source="MANUAL")
+
+    def _tick_evaporation(self, now: float):
+        if self.evaporation_rate <= 0.0 or self.start_sim_t is None or self.mission_done:
+            return
+        if self._last_evap_t is None:
+            self._last_evap_t = now
+            return
+        dt = now - self._last_evap_t
+        if dt < 1.0:
+            return
+        self._last_evap_t = now
+
+        # Do not evaporate trees actively being sprayed right now
+        active_spraying_ids = set()
+        if self.state in ("ARM_DEPLOY", "SPRAY_VIRTUAL") and self.sched_idx < len(self.schedule):
+            cur = self.schedule[self.sched_idx]
+            if cur.get("type") == "STOP":
+                active_spraying_ids = {t["id"] for t in self.stops[cur["stop_idx"]]["trees"]}
+
+        for tid, t in list(self.live_trees.items()):
+            if tid in active_spraying_ids:
+                continue
+            old_m = float(t["soil_moisture_pct"])
+            new_m = max(28.5, old_m - self.evaporation_rate * float(t.get("evap_factor", 1.0)) * dt)
+            t["soil_moisture_pct"] = round(new_m, 3)
+            if not t.get("needs_water", False):
+                # Trigger re-watering only once moisture drops >= 0.5% below target to avoid micro-trips
+                if new_m <= float(t["target_moisture_pct"]) - 0.5:
+                    self._apply_tree_moisture(tid, new_m, source="EVAP")
+            else:
+                t.update(compute_tree_water_requirement(t))
+                stop_idx = self.stop_idx_by_coord.get(self._stop_coord_key(t))
+                if stop_idx is not None:
+                    self._refresh_stop_trees(stop_idx)
 
     def _odom_cb(self, msg: Odometry):
         x = msg.pose.pose.position.x
@@ -279,19 +507,58 @@ class FSMLogger(Node):
                 cmd = String()
                 cmd.data = json.dumps({"cmd": "DEPLOY_SPRAY", "tree_ids": tree_ids})
                 self.arm_cmd_pub.publish(cmd)
+        elif st == "CANCELLED":
+            gid = data.get("goal_id", "")
+            if self._cancel_pending_stop_id == gid:
+                self._cancel_pending_stop_id = None
+            return
         elif st == "FAILED":
             gid = data.get("goal_id", "unknown")
-            self.get_logger().error(f"Navigation failed for {gid}; skipping stop and continuing mission.")
-            self.failed_stops.append(gid)
-            if self.pending_nav_leg is not None:
-                self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
-                self.pending_nav_leg["status"] = "FAILED"
-                self.nav_logs.append(self.pending_nav_leg)
-                self.pending_nav_leg = None
-            if self.state in ("NAV_TO_TREE", "NAV_TO_REFILL"):
+            if self.state in ("NAV_TO_TREE", "NAV_TO_REFILL") and self.sched_idx < len(self.schedule):
+                item = dict(self.schedule[self.sched_idx])
+                gid = item.get("goal_id", gid)
+                cnt = self.retry_counts.get(gid, 0) + 1
+                self.retry_counts[gid] = cnt
+                if cnt <= self.max_stop_retries:
+                    item["retry_attempt"] = cnt
+                    self.schedule.append(item)
+                    self.deferred_stops_history.append({"goal_id": gid, "attempt": cnt})
+                    remaining_ahead = (len(self.schedule) - 1) - (self.sched_idx + 1)
+                    if remaining_ahead == 0:
+                        self.retry_wait_until = self._now_s() + 2.0
+                    self.get_logger().warn(
+                        f"[DEFER & RETRY] {gid} blocked (attempt {cnt}/{self.max_stop_retries}); "
+                        f"deferred to end of queue ({remaining_ahead} stop(s) ahead)."
+                    )
+                    if self.pending_nav_leg is not None:
+                        self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
+                        self.pending_nav_leg["status"] = "DEFERRED"
+                        self.nav_logs.append(self.pending_nav_leg)
+                        self.pending_nav_leg = None
+                else:
+                    self.get_logger().error(
+                        f"[BLOCKED PERMANENTLY] {gid} still unreachable after {self.max_stop_retries} retries; "
+                        f"skipping permanently."
+                    )
+                    self.failed_stops.append(gid)
+                    self.permanently_failed_stops.append(gid)
+                    if self.pending_nav_leg is not None:
+                        self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
+                        self.pending_nav_leg["status"] = "FAILED"
+                        self.nav_logs.append(self.pending_nav_leg)
+                        self.pending_nav_leg = None
                 self.stop_start_t = None
                 self.sched_idx += 1
                 self.state = "DISPATCH_NEXT"
+            else:
+                self.get_logger().error(f"Navigation failed for {gid}; skipping stop and continuing mission.")
+                self.failed_stops.append(gid)
+                self.permanently_failed_stops.append(gid)
+                if self.pending_nav_leg is not None:
+                    self.pending_nav_leg["travel_time_s"] = round(self._now_s() - self.leg_start_t, 3)
+                    self.pending_nav_leg["status"] = "FAILED"
+                    self.nav_logs.append(self.pending_nav_leg)
+                    self.pending_nav_leg = None
 
     def _arm_status_cb(self, msg: String):
         data = json.loads(msg.data)
@@ -340,19 +607,45 @@ class FSMLogger(Node):
                     self.settle_start_t = now
                 elif now - self.settle_start_t >= 1.5:
                     self.start_sim_t = now
+                    self._last_evap_t = now
                     self.tank_timeline.append((0.0, self.tank_l, "START"))
                     self.state = "DISPATCH_NEXT"
             return
 
+        # Optional gradual soil evaporation (off by default: evaporation_rate_pct_per_s == 0.0)
+        self._tick_evaporation(now)
+
+        if self.state == "STANDBY":
+            if self.sched_idx < len(self.schedule):
+                self.state = "DISPATCH_NEXT"
+            return
+
         if self.state == "DISPATCH_NEXT":
+            if self.retry_wait_until is not None:
+                if now < self.retry_wait_until:
+                    return
+                self.retry_wait_until = None
+
             if self.sched_idx >= len(self.schedule):
+                if self.continuous_mode:
+                    self.state = "STANDBY"
+                    self.get_logger().info(
+                        "[CONTINUOUS] All dry trees watered; standing by for moisture drops (/set_tree_moisture or evaporation)."
+                    )
+                    return
                 self._finalize_mission()
                 return
 
             item = self.schedule[self.sched_idx]
+            if item["type"] == "REFILL" and "REFILL_STATION" in self.permanently_failed_stops:
+                self.sched_idx += 1
+                return
             if item["type"] == "STOP":
                 stop = self.stops[item["stop_idx"]]
-                if self.tank_l < stop["required_l"] + 0.35:
+                if (
+                    self.tank_l < stop["required_l"] + 0.35
+                    and "REFILL_STATION" not in self.permanently_failed_stops
+                ):
                     self.get_logger().warn(
                         f"Tank safety check: {self.tank_l:.2f} L < {stop['required_l'] + 0.35:.2f} L needed for "
                         f"{stop['stop_id']}; inserting runtime REFILL trip."
@@ -394,6 +687,7 @@ class FSMLogger(Node):
                 self.tank_l = self.tank_capacity_l
                 elapsed = now - self.start_sim_t
                 self.tank_timeline.append((round(elapsed, 2), self.tank_l, "REFILL"))
+                self._publish_viz_state(force=True)
                 self.get_logger().info(f"Tank refilled to {self.tank_l:.1f} L.")
                 self.stop_start_t = None
                 self.sched_idx += 1
@@ -469,6 +763,22 @@ class FSMLogger(Node):
                 self.tank_timeline.append(
                     (round(now - self.start_sim_t, 2), self.tank_l, stop["stop_id"])
                 )
+                for v in self.active_valves:
+                    t = v["tree"]
+                    live_t = self.live_trees.get(t["id"])
+                    if live_t is not None:
+                        live_t["soil_moisture_pct"] = float(live_t["target_moisture_pct"])
+                        live_t["dose_l"] = 0.0
+                        live_t["needs_water"] = False
+                    self.watered_trees_viz = [w for w in self.watered_trees_viz if w["id"] != t["id"]]
+                    self.watered_trees_viz.append({
+                        "id": t["id"],
+                        "x": round(float(t["x"]), 3),
+                        "y": round(float(t["y"]), 3),
+                        "height_m": round(float(t["height_m"]), 3),
+                        "dose_l": round(float(v["accum_l"]), 2),
+                    })
+                self._publish_viz_state(force=True)
                 self.stop_start_t = None
                 self.state = "STOW_ARMS"
                 cmd = String()
@@ -537,6 +847,7 @@ class FSMLogger(Node):
             "skipped_trees": len(self.skipped_trees),
             "active_stops": len(self.stops),
             "failed_stops_count": len(self.failed_stops),
+            "deferred_retries_total": sum(self.retry_counts.values()),
             "total_mission_time_s": total_time_s,
             "avg_operation_time_per_tree_s": round(avg_op_time_s, 3),
             "global_optimal_static_astar_m": round(static_opt_m, 3) if math.isfinite(static_opt_m) else 0.0,
@@ -855,25 +1166,140 @@ class FSMLogger(Node):
         fig.savefig(os.path.join(self.results_dir, "fig_4_vri_water_tank_cycle.png"))
         plt.close(fig)
 
+    def _tank_color(self, ratio: float) -> ColorRGBA:
+        if ratio > 0.50:
+            return ColorRGBA(r=0.10, g=0.78, b=1.0, a=0.98)
+        if ratio > 0.25:
+            return ColorRGBA(r=1.0, g=0.82, b=0.15, a=0.98)
+        return ColorRGBA(r=1.0, g=0.22, b=0.15, a=0.98)
+
+    def _publish_viz_state(self, force: bool = False):
+        sig = (
+            len(self.watered_trees_viz),
+            round(self.tank_l, 1),
+            round(self.current_xy[0], 1),
+            round(self.current_xy[1], 1),
+            self.state,
+        )
+        if not force and sig == self._last_viz_sig:
+            return
+        self._last_viz_sig = sig
+        payload = {
+            "watered_trees": self.watered_trees_viz,
+            "tank_l": round(float(self.tank_l), 2),
+            "tank_capacity_l": round(float(self.tank_capacity_l), 2),
+            "robot_x": round(float(self.current_xy[0]), 3),
+            "robot_y": round(float(self.current_xy[1]), 3),
+            "state": self.state,
+            "done": len(self.watered_trees_viz),
+            "total": self.active_trees_total,
+        }
+        msg = String()
+        msg.data = json.dumps(payload)
+        self.viz_state_pub.publish(msg)
+
     def _publish_hud(self):
+        self._publish_viz_state(force=False)
         ma = MarkerArray()
+        now = self.get_clock().now().to_msg()
+        rx, ry = self.current_xy
+        ratio = max(0.0, min(1.0, self.tank_l / max(self.tank_capacity_l, 1e-6)))
+        tank_col = self._tank_color(ratio)
+
+        # Floating text HUD above robot with remaining water & watered count
         m = Marker()
         m.header.frame_id = "odom"
-        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.stamp = now
         m.ns = "hud"
         m.id = 1
         m.type = Marker.TEXT_VIEW_FACING
         m.action = Marker.ADD
-        m.pose.position.x = self.current_xy[0]
-        m.pose.position.y = self.current_xy[1]
-        m.pose.position.z = 1.35
+        m.pose.position.x = rx
+        m.pose.position.y = ry
+        m.pose.position.z = 1.55
         m.scale.z = 0.28
-        m.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=0.95)
+        m.color = tank_col
         m.text = (
             f"FSM: {self.state} | {self.scenario_name}\n"
-            f"Tank: {self.tank_l:.1f}/{self.tank_capacity_l:.0f} L | Done: {len(self.tree_logs)}/{self.active_trees_total} | Replans: {len(self.replan_events)}"
+            f"Air Tangki: {self.tank_l:.1f}/{self.tank_capacity_l:.0f} L ({ratio * 100:.0f}%) | "
+            f"Tersiram: {len(self.watered_trees_viz)}/{self.active_trees_total} | Replans: {len(self.replan_events)}"
         )
         ma.markers.append(m)
+
+        # 3D water tank gauge bar above robot in RViz2
+        bar_len = 0.86
+        bg = Marker()
+        bg.header.frame_id = "odom"
+        bg.header.stamp = now
+        bg.ns = "tank_gauge"
+        bg.id = 1
+        bg.type = Marker.CUBE
+        bg.action = Marker.ADD
+        bg.pose.position.x = rx
+        bg.pose.position.y = ry
+        bg.pose.position.z = 1.15
+        bg.scale.x = bar_len + 0.06
+        bg.scale.y = 0.14
+        bg.scale.z = 0.08
+        bg.color = ColorRGBA(r=0.10, g=0.12, b=0.16, a=0.88)
+        ma.markers.append(bg)
+
+        fill_len = max(0.02, bar_len * ratio)
+        fg = Marker()
+        fg.header.frame_id = "odom"
+        fg.header.stamp = now
+        fg.ns = "tank_gauge"
+        fg.id = 2
+        fg.type = Marker.CUBE
+        fg.action = Marker.ADD
+        fg.pose.position.x = rx - 0.5 * (bar_len - fill_len)
+        fg.pose.position.y = ry
+        fg.pose.position.z = 1.16
+        fg.scale.x = fill_len
+        fg.scale.y = 0.11
+        fg.scale.z = 0.09
+        fg.color = tank_col
+        ma.markers.append(fg)
+
+        # Watered tree rings + floating DONE labels in RViz2 (DELETEALL clears re-dried trees)
+        clr_wt = Marker()
+        clr_wt.header.frame_id = "odom"
+        clr_wt.header.stamp = now
+        clr_wt.ns = "watered_trees"
+        clr_wt.action = Marker.DELETEALL
+        ma.markers.append(clr_wt)
+        for idx, wt in enumerate(self.watered_trees_viz):
+            ring = Marker()
+            ring.header.frame_id = "odom"
+            ring.header.stamp = now
+            ring.ns = "watered_trees"
+            ring.id = idx * 2 + 1
+            ring.type = Marker.CYLINDER
+            ring.action = Marker.ADD
+            ring.pose.position.x = float(wt["x"])
+            ring.pose.position.y = float(wt["y"])
+            ring.pose.position.z = 0.018
+            ring.scale.x = 1.22
+            ring.scale.y = 1.22
+            ring.scale.z = 0.02
+            ring.color = ColorRGBA(r=0.0, g=0.95, b=0.55, a=0.72)
+            ma.markers.append(ring)
+
+            lbl = Marker()
+            lbl.header.frame_id = "odom"
+            lbl.header.stamp = now
+            lbl.ns = "watered_trees"
+            lbl.id = idx * 2 + 2
+            lbl.type = Marker.TEXT_VIEW_FACING
+            lbl.action = Marker.ADD
+            lbl.pose.position.x = float(wt["x"])
+            lbl.pose.position.y = float(wt["y"])
+            lbl.pose.position.z = float(wt["height_m"]) + 0.55
+            lbl.scale.z = 0.24
+            lbl.color = ColorRGBA(r=0.15, g=1.0, b=0.45, a=1.0)
+            lbl.text = f"OK {wt['id']}\n({wt['dose_l']:.1f} L)"
+            ma.markers.append(lbl)
+
         self.hud_marker_pub.publish(ma)
 
     def _publish_orchard_markers(self):

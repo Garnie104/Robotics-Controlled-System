@@ -76,6 +76,10 @@ class AStarNavigator(Node):
 
         # Genuine 2D LiDAR detection state (NEVER subscribes to /dynamic_obstacles!)
         self.hit_counts = {}
+        self.raw_dynamic_hits = set()
+        self.clear_counts = {}
+        self.clear_thresh = 5
+        self.dyn_inflation_r = 0.52
         self.replan_cooldown_until = 0.0
         self.replan_fail_count = 0
         self.recover_start_xy = None
@@ -86,6 +90,7 @@ class AStarNavigator(Node):
 
         self.create_subscription(Odometry, "/odom", self._odom_cb, 20)
         self.create_subscription(PoseStamped, "/nav_goal", self._goal_cb, 10)
+        self.create_subscription(String, "/nav_cancel", self._cancel_cb, 10)
         self.create_subscription(LaserScan, "/scan", self._scan_cb, 10)
 
         self.ctrl_timer = self.create_timer(0.05, self._control_loop)  # 20 Hz
@@ -123,8 +128,12 @@ class AStarNavigator(Node):
         front_road_min_r = float("inf")
         front_road_hit_xy = None
 
+        hit_cells_this_scan = set()
+        ray_samples = []
         angle = msg.angle_min
         for r in msg.ranges:
+            if abs(angle) <= 1.35:
+                ray_samples.append((angle, r))
             if math.isfinite(r) and 0.22 <= r <= 3.10 and abs(angle) <= 1.35:
                 aw = self.yaw + angle
                 hx = lx + r * math.cos(aw)
@@ -137,16 +146,76 @@ class AStarNavigator(Node):
                         front_road_hit_xy = (hx, hy)
 
                     cell = self.grid.world_to_grid(hx, hy)
+                    hit_cells_this_scan.add(cell)
+                    self.clear_counts[cell] = 0
                     cnt = self.hit_counts.get(cell, 0) + 1
                     self.hit_counts[cell] = cnt
                     # Immediate single-hit marking for close hazards; 3-hit filter for far noise immunity
                     thresh = 1 if (dist_from_robot < 0.85 or r < 0.70) else 3
                     if cnt >= thresh:
-                        if self.grid.add_dynamic_obstacle_world(hx, hy, inflation_r=0.52, protect_cell=protect_cell):
+                        self.raw_dynamic_hits.add(cell)
+                        if self.grid.add_dynamic_obstacle_world(hx, hy, inflation_r=self.dyn_inflation_r, protect_cell=protect_cell):
                             new_blocked = True
             angle += msg.angle_increment
 
-        if new_blocked:
+        # Ray-clearing: remove raw dynamic hits when rays repeatedly pass freely through them
+        cleared_any = False
+        if self.raw_dynamic_hits:
+            seen_free_cells = set()
+            step_d = max(0.05, self.grid.res * 0.5)
+            for r_angle, r_raw in ray_samples:
+                if math.isfinite(r_raw):
+                    if r_raw < 0.22:
+                        continue
+                    max_free = min(r_raw, 3.10) - 0.30
+                elif math.isinf(r_raw) and r_raw > 0.0:
+                    max_free = 3.10 - 0.30
+                else:
+                    continue
+                if max_free <= 0.22:
+                    continue
+                aw = self.yaw + r_angle
+                ca = math.cos(aw)
+                sa = math.sin(aw)
+                d = 0.22
+                while d <= max_free:
+                    fx = lx + d * ca
+                    fy = ly + d * sa
+                    if math.hypot(fx - self.x, fy - self.y) >= 0.46:
+                        fc, fr = self.grid.world_to_grid(fx, fy)
+                        if (fc, fr) in self.raw_dynamic_hits:
+                            near_hit = any(
+                                abs(fc - hc) <= 1 and abs(fr - hr) <= 1
+                                for (hc, hr) in hit_cells_this_scan
+                            )
+                            if not near_hit:
+                                seen_free_cells.add((fc, fr))
+                    d += step_d
+
+            for cell in list(self.raw_dynamic_hits):
+                if cell in hit_cells_this_scan:
+                    self.clear_counts[cell] = 0
+                elif cell in seen_free_cells:
+                    cc = self.clear_counts.get(cell, 0) + 1
+                    if cc >= self.clear_thresh:
+                        self.raw_dynamic_hits.discard(cell)
+                        self.hit_counts.pop(cell, None)
+                        self.clear_counts.pop(cell, None)
+                        cleared_any = True
+                    else:
+                        self.clear_counts[cell] = cc
+
+        if cleared_any:
+            surviving_xy = [self.grid.grid_to_world(c, r) for (c, r) in self.raw_dynamic_hits]
+            self.grid.rebuild_dynamic_obstacles(
+                surviving_xy, inflation_r=self.dyn_inflation_r, protect_cell=protect_cell
+            )
+            self._publish_dynamic_blocked_cells()
+            self.get_logger().info(
+                f"[LIDAR CLEAR] Removed cleared dynamic obstacle cell(s); "
+                f"{len(self.raw_dynamic_hits)} raw hit(s) remain."
+            )
+        elif new_blocked:
             self._publish_dynamic_blocked_cells()
 
         # Reactive emergency brake & short backup when an obstacle appears immediately ahead
@@ -156,8 +225,11 @@ class AStarNavigator(Node):
             and front_road_hit_xy is not None
         ):
             self._stop_robot()
+            brake_cell = self.grid.world_to_grid(front_road_hit_xy[0], front_road_hit_xy[1])
+            self.raw_dynamic_hits.add(brake_cell)
+            self.clear_counts[brake_cell] = 0
             if self.grid.add_dynamic_obstacle_world(
-                front_road_hit_xy[0], front_road_hit_xy[1], inflation_r=0.52, protect_cell=protect_cell
+                front_road_hit_xy[0], front_road_hit_xy[1], inflation_r=self.dyn_inflation_r, protect_cell=protect_cell
             ):
                 self._publish_dynamic_blocked_cells()
             self.drive_phase = "RECOVER_BACK"
@@ -262,6 +334,25 @@ class AStarNavigator(Node):
             f"(Dijkstra={leg_dij['nodes_expanded']})."
         )
 
+    def _cancel_cb(self, msg: String):
+        if self.nav_state == "IDLE" and self.active_goal is None:
+            return
+        gid = self.active_goal["id"] if self.active_goal else "unknown"
+        reason = msg.data.strip() if msg.data else "cancelled"
+        self._stop_robot()
+        self.active_goal = None
+        self.waypoints = []
+        self.wp_idx = 0
+        self.nav_state = "IDLE"
+        self.drive_phase = "ROTATE_TO_WP"
+        self.replan_fail_count = 0
+        self._publish_path_on(self.path_pub, [])
+        self._publish_path_on(self.alt_path_pub, [])
+        self._publish_path_on(self.old_path_pub, [])
+        self._publish_overlay("CLEAR", gid, None, [], 0.0, [], None, [], None)
+        self._publish_status("CANCELLED", gid)
+        self.get_logger().warn(f"[NAV CANCEL] Stopped mid-way and cancelled {gid} ({reason}).")
+
     def _goal_cb(self, msg: PoseStamped):
         if not self.pose_received:
             self.get_logger().warn("Waiting for /odom before planning A* path.")
@@ -274,6 +365,34 @@ class AStarNavigator(Node):
 
         plan = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True)
         waypoints = plan["waypoints"]
+        # If blocked solely by unverified dynamic obstacle memory (e.g., robot was far away when crate was moved),
+        # flush stale dynamic hits so the robot can drive over and physically re-check with live LiDAR.
+        if not waypoints and self.grid.dynamic_cells:
+            saved_raw = set(self.raw_dynamic_hits)
+            saved_hits = dict(self.hit_counts)
+            saved_dyn_grid = [row[:] for row in self.grid.dynamic_grid]
+            saved_dyn_cells = set(self.grid.dynamic_cells)
+            saved_grid = [row[:] for row in self.grid.grid]
+            self.raw_dynamic_hits.clear()
+            self.hit_counts.clear()
+            self.clear_counts.clear()
+            self.grid.rebuild_dynamic_obstacles([], inflation_r=self.dyn_inflation_r)
+            retry_plan = self.grid.plan_astar((self.x, self.y), (gx, gy), smooth=True)
+            if retry_plan["waypoints"]:
+                plan = retry_plan
+                waypoints = plan["waypoints"]
+                self._publish_dynamic_blocked_cells()
+                self.get_logger().warn(
+                    f"[MEMORY CHECK] Clearing stale dynamic obstacle memory ({len(saved_raw)} raw hit(s)) "
+                    f"to re-verify {goal_id} with live LiDAR."
+                )
+            else:
+                # Static map itself is unreachable; restore state cleanly
+                self.raw_dynamic_hits = saved_raw
+                self.hit_counts = saved_hits
+                self.grid.dynamic_grid = saved_dyn_grid
+                self.grid.dynamic_cells = saved_dyn_cells
+                self.grid.grid = saved_grid
         if not waypoints:
             self.get_logger().error(f"A* failed to find path to {goal_id} ({gx:.2f}, {gy:.2f})")
             self.active_goal = None
@@ -457,21 +576,29 @@ class AStarNavigator(Node):
     def _publish_dynamic_blocked_cells(self):
         ma = MarkerArray()
         now = self.get_clock().now().to_msg()
-        m = Marker()
-        m.header.frame_id = "odom"
-        m.header.stamp = now
-        m.ns = "dyn_blocked"
-        m.id = 1
-        m.type = Marker.CUBE_LIST
-        m.action = Marker.ADD
-        m.scale.x = self.grid.res * 0.90
-        m.scale.y = self.grid.res * 0.90
-        m.scale.z = 0.06
-        m.color = ColorRGBA(r=0.95, g=0.10, b=0.65, a=0.65)
-        for c, r in self.grid.dynamic_cells:
-            wx, wy = self.grid.grid_to_world(c, r)
-            m.points.append(Point(x=float(wx), y=float(wy), z=0.03))
-        ma.markers.append(m)
+        clr = Marker()
+        clr.header.frame_id = "odom"
+        clr.header.stamp = now
+        clr.ns = "dyn_blocked"
+        clr.action = Marker.DELETEALL
+        ma.markers.append(clr)
+
+        if self.grid.dynamic_cells:
+            m = Marker()
+            m.header.frame_id = "odom"
+            m.header.stamp = now
+            m.ns = "dyn_blocked"
+            m.id = 1
+            m.type = Marker.CUBE_LIST
+            m.action = Marker.ADD
+            m.scale.x = self.grid.res * 0.90
+            m.scale.y = self.grid.res * 0.90
+            m.scale.z = 0.06
+            m.color = ColorRGBA(r=0.95, g=0.10, b=0.65, a=0.65)
+            for c, r in self.grid.dynamic_cells:
+                wx, wy = self.grid.grid_to_world(c, r)
+                m.points.append(Point(x=float(wx), y=float(wy), z=0.03))
+            ma.markers.append(m)
         self.dyn_cells_pub.publish(ma)
 
     def _publish_status(self, status, goal_id, compute_ms=0.0, dist_m=0.0, expanded=0, raw_dist_m=0.0, actual_leg_dist_m=None):

@@ -179,6 +179,59 @@ class TestOrchardGridAndAStar(unittest.TestCase):
         rc, rr = robot_cell
         self.assertEqual(grid.grid[rr][rc], 0, "protect_cell must stay free")
 
+    def test_clear_dynamic_cell_restores_static_only(self):
+        cfg = _load_yaml("orchard_5corridors_dynamic.yaml")
+        grid = OrchardGrid(cfg)
+
+        # Dynamic cell on open road (Corridor 1) should clear back to free (0)
+        road_c, road_r = grid.world_to_grid(5.5, 2.4)
+        self.assertEqual(grid.static_grid[road_r][road_c], 0)
+        self.assertTrue(grid.add_dynamic_obstacle_world(5.5, 2.4, inflation_r=0.26))
+        self.assertEqual(grid.grid[road_r][road_c], 1)
+        self.assertIn((road_c, road_r), grid.dynamic_cells)
+        self.assertTrue(grid.clear_dynamic_cell(road_c, road_r))
+        self.assertEqual(grid.grid[road_r][road_c], 0)
+        self.assertNotIn((road_c, road_r), grid.dynamic_cells)
+        # Clearing again is a safe no-op
+        self.assertFalse(grid.clear_dynamic_cell(road_c, road_r))
+
+        # Dynamic cell overlapping static blocked strip must restore to static blocked (1)
+        strip_c, strip_r = grid.world_to_grid(5.5, 4.5)
+        self.assertEqual(grid.static_grid[strip_r][strip_c], 1)
+        grid.add_dynamic_obstacle_world(5.5, 4.5, inflation_r=0.26)
+        self.assertTrue(grid.clear_dynamic_cell(strip_c, strip_r))
+        self.assertEqual(grid.grid[strip_r][strip_c], 1)
+
+    def test_rebuild_dynamic_obstacles_preserves_surviving_inflation(self):
+        cfg = _load_yaml("orchard_5corridors_dynamic.yaml")
+        grid = OrchardGrid(cfg)
+        pt_a = (5.5, 2.4)
+        pt_b = (10.0, 2.4)
+
+        grid.add_dynamic_obstacle_world(*pt_a, inflation_r=0.52)
+        grid.add_dynamic_obstacle_world(*pt_b, inflation_r=0.52)
+        ca, ra = grid.world_to_grid(*pt_a)
+        cb, rb = grid.world_to_grid(*pt_b)
+        cb_edge, rb_edge = grid.world_to_grid(pt_b[0] + 0.45, pt_b[1])
+        self.assertEqual(grid.grid[ra][ca], 1)
+        self.assertEqual(grid.grid[rb][cb], 1)
+        self.assertEqual(grid.grid[rb_edge][cb_edge], 1)
+
+        # Remove A, keep B -> A clears cleanly while B and its full 0.52 m inflation remain blocked
+        changed = grid.rebuild_dynamic_obstacles([pt_b], inflation_r=0.52)
+        self.assertTrue(changed)
+        self.assertEqual(grid.grid[ra][ca], 0)
+        self.assertNotIn((ca, ra), grid.dynamic_cells)
+        self.assertEqual(grid.grid[rb][cb], 1)
+        self.assertEqual(grid.grid[rb_edge][cb_edge], 1)
+        self.assertIn((cb_edge, rb_edge), grid.dynamic_cells)
+
+        # Rebuilding with empty list clears everything back to static_grid
+        changed_empty = grid.rebuild_dynamic_obstacles([], inflation_r=0.52)
+        self.assertTrue(changed_empty)
+        self.assertEqual(len(grid.dynamic_cells), 0)
+        self.assertEqual(grid.grid, grid.static_grid)
+
 
 class TestCapacitatedDPScheduler(unittest.TestCase):
     def _build_stops(self, cfg, doses):
