@@ -153,6 +153,7 @@ class FSMLogger(Node):
         self.retry_counts = {}
         self.max_stop_retries = 3
         self.retry_wait_until = None
+        self.low_tank_refill_ratio = 0.25
         self.active_dyn_obstacles = []
         self.watered_trees_viz = []
         self._last_viz_sig = None
@@ -201,6 +202,20 @@ class FSMLogger(Node):
 
     def _now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def _queue_auto_refill(self, reason: str):
+        pct = (self.tank_l / max(self.tank_capacity_l, 1e-6)) * 100.0
+        self.schedule.append({
+            "type": "REFILL",
+            "goal_id": "REFILL_STATION",
+            "x": self.refill_xy[0],
+            "y": self.refill_xy[1],
+            "yaw": math.pi / 2.0,
+        })
+        self.get_logger().warn(
+            f"[AUTO REFILL - {reason}] Tank low ({self.tank_l:.1f}/{self.tank_capacity_l:.0f} L, {pct:.0f}% <= "
+            f"{self.low_tank_refill_ratio * 100:.0f}%); heading to REFILL_STATION proactively."
+        )
 
     def _dyn_obs_cb(self, msg: String):
         try:
@@ -618,6 +633,13 @@ class FSMLogger(Node):
         if self.state == "STANDBY":
             if self.sched_idx < len(self.schedule):
                 self.state = "DISPATCH_NEXT"
+            elif (
+                self.continuous_mode
+                and self.tank_l <= self.low_tank_refill_ratio * self.tank_capacity_l
+                and "REFILL_STATION" not in self.permanently_failed_stops
+            ):
+                self._queue_auto_refill("STANDBY")
+                self.state = "DISPATCH_NEXT"
             return
 
         if self.state == "DISPATCH_NEXT":
@@ -628,13 +650,20 @@ class FSMLogger(Node):
 
             if self.sched_idx >= len(self.schedule):
                 if self.continuous_mode:
-                    self.state = "STANDBY"
-                    self.get_logger().info(
-                        "[CONTINUOUS] All dry trees watered; standing by for moisture drops (/set_tree_moisture or evaporation)."
-                    )
+                    if (
+                        self.tank_l <= self.low_tank_refill_ratio * self.tank_capacity_l
+                        and "REFILL_STATION" not in self.permanently_failed_stops
+                    ):
+                        self._queue_auto_refill("LOW_TANK")
+                    else:
+                        self.state = "STANDBY"
+                        self.get_logger().info(
+                            "[CONTINUOUS] All dry trees watered; standing by for moisture drops (/set_tree_moisture or evaporation)."
+                        )
+                        return
+                else:
+                    self._finalize_mission()
                     return
-                self._finalize_mission()
-                return
 
             item = self.schedule[self.sched_idx]
             if item["type"] == "REFILL" and "REFILL_STATION" in self.permanently_failed_stops:
