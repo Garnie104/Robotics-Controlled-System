@@ -7,7 +7,7 @@ Program Studi S1 Teknik Komputer, Fakultas Teknik Elektro, Universitas Telkom, B
 
 ---
 
-***Abstrak—*Distribusi air pada kebun buah berjalur lurus panjang sulit merata: penyiraman manual lambat dan tidak konsisten, sedangkan pipa atau *sprinkler* panjang mengalami penurunan tekanan serta membasahi area di luar perakaran. Makalah ini merancang dan menguji simulasi fisika penuh Dual-Arm Mobile Robot berarsitektur *hybrid* berbasis ROS 2 Humble, Gazebo 11 (RTF = 1,00×), RViz2, dan Python untuk kebun jeruk limau. Sistem menggabungkan *Global Capacitated A\** (DP eksak dengan *soft centering cost*), persepsi LiDAR 2D (`/scan`) dengan filter tepi jalan, rem darurat (`RECOVER_BACK`), dan *live replanning*, pita jalur *visual-only* (`path_visualizer.py`), serta dua lengan planar 2-DoF ber-*leveling wrist* tersinkron `/joint_states` ke zona akar (radius $0{,}5\text{--}0{,}8\text{ m}$, tinggi $0{,}8\text{--}1{,}2\text{ m}$). Pengujian pada empat skenario (`3row`, `5row_full`, `5row_selective`, `5row_dynamic`; $n = 56$), enam uji stres (`C1–C6`), tiga *edge-case* (`E1–E3`), dan 15 uji unit menunjukkan jarak tempuh turun $32{,}66\%\text{--}42{,}98\%$ dibanding *naive fixed sweep*, node A\* turun $49{,}65\%\text{--}62{,}96\%$ dibanding Dijkstra, waktu hitung A\* maks $1{,}92\text{ ms}$, *replan* rata-rata $0{,}48\text{ ms}$ (965 vs 1.955 node Dijkstra) tanpa tabrakan, galat *nozzle* maks $0{,}89\text{ cm}$ (*wrist tilt* $0{,}00^\circ$), *manipulability* hingga $0{,}2020$, jarak kering min $34{,}8\text{ cm}$, galat dosis maks $3{,}16\%$, laju statis $20{,}24\text{--}22{,}95\text{ s/pohon}$, dan 15/15 uji unit lulus.**
+***Abstrak—*Distribusi air pada kebun buah berjalur lurus panjang sulit merata: penyiraman manual lambat dan tidak konsisten, sedangkan pipa atau *sprinkler* panjang mengalami penurunan tekanan serta membasahi area di luar perakaran. Makalah ini merancang dan menguji simulasi fisika penuh Dual-Arm Mobile Robot berarsitektur *hybrid* berbasis ROS 2 Humble, Gazebo 11 (RTF = 1,00×), RViz2, dan Python untuk kebun jeruk limau. Sistem menggabungkan navigasi *Global Capacitated A\**, sensor LiDAR 2D (`/scan`) dengan filter tepi jalan, rem darurat dan gerak mundur, serta *live replanning*, pita jalur *visual-only*, dan dua lengan planar 2-DoF ber-*leveling wrist* tersinkron `/joint_states` ke zona akar (radius $0{,}5\text{--}0{,}8\text{ m}$, tinggi $0{,}8\text{--}1{,}2\text{ m}$). Pengujian mencakup empat skenario (`3row`, `5row_full`, `5row_selective`, `5row_dynamic`; $n = 56$), uji stres (`C1–C6`), *edge-case* (`E1–E3`), dan 15 uji unit. Jarak tempuh turun $32{,}66\%\text{--}42{,}98\%$ dibanding *naive fixed sweep*, node A\* turun $49{,}65\%\text{--}62{,}96\%$ dibanding Dijkstra, waktu hitung A\* maks $1{,}92\text{ ms}$, dan 4 *live replan* rata-rata $0{,}48\text{ ms}$ (965 vs 1.955 node Dijkstra) tanpa tabrakan. Galat *nozzle* maks $0{,}89\text{ cm}$ (*wrist tilt* $0{,}00^\circ$), *manipulability* hingga $0{,}2020$, jarak kering batang min $34{,}8\text{ cm}$, galat dosis maks $3{,}16\%$, laju statis $20{,}24\text{--}22{,}95\text{ s/pohon}$, dan seluruh 15/15 uji unit lulus.**
 
 ***Kata Kunci—*Dual-Arm Mobile Robot, ROS 2, Gazebo 11, A\*, LiDAR 2D, *Live Replanning*, *Inverse Kinematics* 2-DoF, *Leveling Wrist*, Penyiraman Presisi.**
 
@@ -17,9 +17,9 @@ Program Studi S1 Teknik Komputer, Fakultas Teknik Elektro, Universitas Telkom, B
 
 Kebun buah berjalur lurus panjang seperti jeruk limau menghadapi masalah keseragaman irigasi. Penyiraman manual memakan waktu dan sulit menjaga takaran air tiap pohon tetap konsisten. Di sisi lain, instalasi pipa atau *sprinkler* panjang mengalami penurunan tekanan dari pangkal ke ujung baris, membasahi area di luar zona akar serta pangkal batang, dan selang yang melintang menghambat perawatan [7]. Tiap pohon membutuhkan sekitar $10\text{--}15\text{ L}$ air tepat di area akar (radius $0{,}5\text{--}0{,}8\text{ m}$) tanpa membasahi batang utama.
 
-Pendekatan irigasi dan penyemprotan selektif (*Variable-Rate Irrigation*/VRI) memberi takaran lebih terkendali dibanding metode seragam [4]–[6], [10]. Pada lorong tanaman yang rapi, *mobile robot* beroda dengan konfigurasi *dual-arm* menjalankan *parallel/concurrent behavior* secara *goal-coordinated*: lengan kiri dan kanan menyiram dua baris sekaligus tanpa memutar sasis [1], [11], sambil membawa tangki sendiri sehingga koridor bebas selang panjang [7]. Simulasi ROS 2 Humble dan Gazebo 11 didahulukan karena lebih dari separuh studi kendali robot pertanian diuji di simulator sebelum prototipe fisik [8], [9], [16], [17].
+Pendekatan irigasi dan penyemprotan selektif (*Variable-Rate Irrigation*/VRI) memberi takaran lebih terkendali dibanding metode seragam [4]–[6], [10]. Pada lorong tanaman yang rapi, *mobile robot* beroda dengan konfigurasi *dual-arm* memungkinkan dua lengan bekerja paralel menyiram dua baris pohon sekaligus tanpa perlu memutar sasis [1], [11], sambil membawa tangki sendiri sehingga koridor bebas selang panjang [7]. Simulasi ROS 2 Humble dan Gazebo 11 didahulukan karena lebih dari separuh studi kendali robot pertanian diuji di simulator sebelum prototipe fisik [8], [9], [16], [17].
 
-Makalah ini merancang simulasi fisika penuh berarsitektur *hybrid* [1], [2] yang menggabungkan perencanaan *deliberative* **Global Capacitated A\*** [13] (*Dynamic Programming*/DP *bitmask* dan *centering behavior* [1], [7]) dengan kendali *reactive* berbasis persepsi *exteroception* LiDAR 2D (`/scan`) dan *proprioception* (`/odom`, `/joint_states`), dilengkapi sepasang lengan 2-DoF ber-*leveling wrist* [3], [12], [14], [15]. Dibanding tahap perencanaan awal (3 koridor statis), sistem diperluas ke 5 koridor dengan *cross-aisle* tengah, mode selektif kelembapan (`DRY`/`SKIP`), filter tepi jalan `is_on_detectable_road` dan rem darurat `RECOVER_BACK`, pita jalur *visual-only* (`path_visualizer.py`), lengan 6-sendi tersinkron `/joint_states`, *simulation clock* (`/clock`), uji stres (`C1–C6`), *edge-case* (`E1–E3`), serta 15 uji unit otomatis.
+Makalah ini merancang simulasi fisika penuh Dual-Arm Mobile Robot berarsitektur *hybrid* [1], [2] yang memadukan perencanaan rute *Global Capacitated A\** [13] dengan respons reaktif berbasis LiDAR 2D (`/scan`) serta dua lengan 2-DoF ber-*leveling wrist* [3], [12], [14], [15]. Supaya kerja algoritma A\* tidak terkesan sekadar lurus di lorong sempit, pengujian diperluas dari rancangan awal tiga koridor statis menjadi lima koridor dengan jalur potong tengah (*cross-aisle*), penyiraman selektif kelembapan, deteksi tepi jalan dan rem darurat, visualisasi pita jalur, lengan 6-sendi tersinkron `/joint_states`, serta pengujian stres (`C1–C6`), *edge-case* (`E1–E3`), dan 15 uji unit otomatis.
 
 Batasan penelitian: (1) seluruh pengujian dilakukan di simulasi Gazebo 11 dan RViz2 tanpa perangkat keras fisik; (2) peta statis dan posisi pohon diketahui (*known map* 2D) tanpa kamera, OpenCV, *ArUco marker*, maupun *SLAM*; (3) rintangan dinamis dideteksi murni lewat `/scan` tanpa *ground truth*; dan (4) penyiraman memakai integrator katup solenoid virtual $20\text{ Hz}$ tanpa dinamika fluida partikel. Bagian II memaparkan arsitektur, model matematika, dan implementasi ROS 2; Bagian III membahas hasil pengujian empat skenario, telemetri, kinematika, dan validasi; Bagian IV merangkum kesimpulan.
 
@@ -29,7 +29,7 @@ Batasan penelitian: (1) seluruh pengujian dilakukan di simulasi Gazebo 11 dan RV
 
 ### A. Gambaran Umum Sistem dan Modul ROS 2
 
-Sistem berarsitektur *hybrid* (perencana global *deliberative* + respons LiDAR *reactive*) dengan empat blok utama (**Gambar 1**) [1], [2]. Robot memadukan sensor *proprioception* internal (`/odom`, `/joint_states`) dan *exteroception* aktif *time-of-flight* (LiDAR 2D `/scan`) [1]. Arsitektur perangkat lunak ROS 2 Humble berbasis *node*, *topic*, dan *service* [9], [16] dibagi ke tujuh modul Python (`rclpy`, format baris LF) pada **Tabel I**.
+Sistem memakai arsitektur *hybrid* (perencana global *deliberative* + respons LiDAR *reactive*) dengan empat blok utama (**Gambar 1**) [1], [2]. Robot memadukan sensor internal (*proprioception*: `/odom`, `/joint_states`) dan sensor lingkungan (*exteroception*: LiDAR 2D `/scan`) [1]. Perangkat lunak ROS 2 Humble berbasis *node*, *topic*, dan *service* [9], [16] dibagi ke tujuh modul Python (`rclpy`, format baris LF) pada **Tabel I**.
 
 ![Gambar 1. Diagram blok arsitektur sistem Dual-Arm Mobile Robot berbasis ROS 2.](Gambar_1_Arsitektur_Sistem.png)
 
@@ -75,19 +75,19 @@ Robot memakai penggerak *differential drive* tiga fase (`ROTATE_TO_WP → DRIVE_
 
 $$d_{\text{rect}}(\mathbf{p}, B_j) \le r_{\text{inf}}, \qquad r_{\text{inf}} = 0{,}30\text{ m} \tag{1}$$
 
-Rute statis dihitung pada grid ortogonal 4-arah memakai algoritma A\* [13] dengan heuristik Manhattan (bersifat *admissible* dan *consistent*) serta *soft centering cost* berbasis jarak Chebyshev $d_\infty$ ke sel terhalang terdekat sebagai wujud *centering behavior* [1] agar robot tetap di tengah lorong selebar $1{,}26\text{ m}$:
+Rute statis dihitung pada grid ortogonal 4-arah memakai algoritma A\* [13] dengan heuristik Manhattan serta biaya tambahan di tepi jalur (*soft centering cost* berbasis jarak Chebyshev $d_\infty$) agar robot tetap berjalan di tengah lorong selebar $1{,}26\text{ m}$ [1]:
 
 $$f(n) = g(n) + h(n), \qquad h(n) = |c_n - c_g| + |r_n - r_g| \tag{2}$$
 
 $$g(n') = g(n) + 1 + c_{\text{soft}}(n'), \quad c_{\text{soft}} = \begin{cases} 0{,}80, & d_\infty = 1 \\ 0{,}25, & d_\infty = 2 \\ 0, & d_\infty \ge 3 \end{cases} \tag{3}$$
 
-Efisiensi A\* dibandingkan terhadap Dijkstra ($h(n) = 0$) dengan *tie-breaking* ke nilai $g$ terbesar. Penjadwalan multi-pohon dan isi ulang tangki $60\text{ L}$ [7] memakai *DP bitmask* eksak untuk $n \le 12$ (termasuk *refill* awal saat $k = 0$) dan *fallback greedy nearest-neighbor* untuk $n > 12$.
+Efisiensi A\* dibandingkan terhadap Dijkstra ($h(n) = 0$) dengan *tie-breaking* ke nilai $g$ terbesar. Penjadwalan multi-pohon dan isi ulang tangki $60\text{ L}$ memakai *Dynamic Programming* (DP) eksak saat jumlah titik henti $n \le 12$ (termasuk *refill* awal saat $k = 0$) dan beralih ke *greedy nearest-neighbor* bila $n > 12$ [7].
 
 Untuk rintangan dinamis, node navigasi hanya berlangganan `/scan` (rentang $0{,}22\text{--}3{,}10\text{ m}$, $|\theta| \le 1{,}35\text{ rad}$, di luar sasis depan $0{,}46\text{ m}$). Setiap titik pantulan $\mathbf{p}_{\text{hit}}$ disaring oleh `is_on_detectable_road` agar peti tepi jalan terdeteksi tanpa memicu *false positive* dinding statis:
 
 $$\min_j\; d_{\text{rect}}(\mathbf{p}_{\text{hit}}, B_j) \ge m_{\text{stat}}, \qquad m_{\text{stat}} = 0{,}14\text{ m} \tag{4}$$
 
-Pantulan dekat ($< 0{,}85\text{ m}$) langsung ditandai pada 1 deteksi, sementara jarak jauh memakai filter 3 deteksi dengan inflasi $0{,}52\text{ m}$ dan proteksi sel robot (`protect_cell`). Bila jarak depan $< 0{,}65\text{ m}$, kendali *reactive* memicu rem darurat lalu mundur `RECOVER_BACK` sejauh $0{,}40\text{ m}$ sebelum *replan* A\* (batas $3\times$ gagal sebelum `FAILED`).
+Pantulan dekat ($< 0{,}85\text{ m}$) langsung ditandai pada 1 deteksi, sementara jarak jauh memakai filter 3 deteksi dengan inflasi $0{,}52\text{ m}$ dan proteksi sel robot (`protect_cell`). Bila jarak depan $< 0{,}65\text{ m}$, robot melakukan rem darurat lalu mundur `RECOVER_BACK` sejauh $0{,}40\text{ m}$ sebelum menghitung ulang rute A\* (batas $3\times$ gagal sebelum `FAILED`).
 
 ### D. Kontrol *Dual-Arm* 2-DoF, *Leveling Wrist*, dan Manipulabilitas
 
@@ -103,7 +103,7 @@ Skema kinematika lengan planar 2-DoF ber-*leveling wrist* [3], [11], [12] diperl
 | `*_elbow_joint` | $+X$ | $[-2{,}80;\; +2{,}80]$ | $3{,}0\text{ rad/s}$ | $+2{,}780$ |
 | `*_nozzle_joint` | $+X$ | $[-3{,}14;\; +3{,}14]$ | $4{,}0\text{ rad/s}$ | $+2{,}003$ |
 
-Pada bidang bahu $(r, \Delta z)$ dengan $r = y_{\text{tgt}} - y_s$ dan $\Delta z = z_n - z_s$ ($L_1 = L_2 = 0{,}45\text{ m}$), *forward kinematics* (FK) dan *inverse kinematics* (IK) siku-atas (*elbow-up*, $\theta_2 < 0$) dirumuskan pada (5)–(7) [1], [14], [15]:
+Pada bidang bahu $(r, \Delta z)$ dengan $r = y_{\text{tgt}} - y_s$ dan $\Delta z = z_n - z_s$ ($L_1 = L_2 = 0{,}45\text{ m}$), *forward kinematics* (FK) dan *inverse kinematics* (IK) siku-atas (*elbow-up*, $\theta_2 < 0$) dihitung lewat (5)–(7) [1], [14], [15]:
 
 $$\begin{aligned} r &= L_1\cos\theta_1 + L_2\cos(\theta_1 + \theta_2) \\ \Delta z &= L_1\sin\theta_1 + L_2\sin(\theta_1 + \theta_2) \end{aligned} \tag{5}$$
 
@@ -111,9 +111,11 @@ $$\cos\theta_2 = \frac{r^2 + \Delta z^2 - L_1^2 - L_2^2}{2 L_1 L_2}, \qquad \the
 
 $$\theta_1 = \operatorname{atan2}(\Delta z, r) - \operatorname{atan2}(L_2\sin\theta_2,\; L_1 + L_2\cos\theta_2) \tag{7}$$
 
-Sendi pergelangan *leveling* dikompensasi otomatis oleh (8) agar *nozzle* tetap vertikal ($-Z$, $0^\circ$), sedangkan indeks *manipulability* Jacobian [14], [15] (9) dan jarak kering aman batang ($r_{\text{batang}} = 0{,}08\text{ m}$, kerucut $60^\circ$) (10) dihitung oleh:
+Sudut pergelangan *leveling* diatur lewat (8) agar ujung *nozzle* selalu tegak lurus ke bawah ($-Z$, kemiringan $0^\circ$):
 
 $$\theta_w = \operatorname{atan2}\!\big(\sin(-\theta_1 - \theta_2),\; \cos(-\theta_1 - \theta_2)\big) \tag{8}$$
+
+Indeks *manipulability* Jacobian [14], [15] (9) dan jarak kering aman batang ($r_{\text{batang}} = 0{,}08\text{ m}$, kerucut $60^\circ$) (10) dihitung dengan:
 
 $$w = |\det \mathbf{J}| = L_1 L_2 |\sin\theta_2| \tag{9}$$
 
@@ -127,7 +129,7 @@ Urutan misi diatur FSM berbasis `/clock` (**Gambar 4**) [1], diawali *startup ha
 
 ![Gambar 4. Diagram alir operasional (FSM) Dual-Arm Mobile Robot.](Gambar_2_Flowchart_Sistem.png)
 
-Kebutuhan air tiap pohon ($w_r = 0{,}35\text{ m}$, $Z_r = 0{,}25\text{ m}$, $\theta_{\text{tgt}} = 32{,}0\%$, $\eta = 0{,}90$) dinyatakan pada (11), serta metrik galat posisi ($e_p$) dan dosis ($e_V$) pada (12):
+Kebutuhan air tiap pohon ($w_r = 0{,}35\text{ m}$, $Z_r = 0{,}25\text{ m}$, $\theta_{\text{tgt}} = 32{,}0\%$, $\eta = 0{,}90$) dihitung lewat (11), serta galat posisi ($e_p$) dan dosis ($e_V$) dievaluasi lewat (12):
 
 $$\begin{aligned} A_{\text{root}} &= 2\pi R_{\text{akar}} w_r \\ d_{\text{def}} &= \max\!\left(0,\; \frac{\theta_{\text{tgt}} - \theta_{\text{curr}}}{100}\, Z_r \cdot 1000\right) \\ V_{\text{req}} &= \frac{A_{\text{root}} \cdot d_{\text{def}}}{\eta} \end{aligned} \tag{11}$$
 
@@ -154,7 +156,7 @@ Integritas logika dan aset diuji lewat `test/test_orchard_core.py` (15 uji `unit
 
 ### A. Perbandingan Empat Skenario *End-to-End* Gazebo 11
 
-Keempat skenario tuntas di Gazebo 11 (`avg_rtf = 0,997×–0,998×`, *exit code* 0 saat `auto_exit:=true`) tanpa tabrakan statis maupun dinamis (**Tabel V**).
+Keempat skenario tuntas di Gazebo 11 (`RTF ≈ 1,00×`) tanpa tabrakan statis maupun dinamis (**Tabel V**).
 
 **TABEL V. PERBANDINGAN KINERJA EMPAT SKENARIO END-TO-END GAZEBO 11 (RTF = 1,00×).**
 
@@ -216,7 +218,7 @@ Pada **Tabel VI**, selisih jarak rencana vs aktual di tujuh segmen tanpa rintang
 
 ### C. Respons Sendi Aktual (`/joint_states`), Presisi IK, dan Statistik Agregat (`n = 56`)
 
-Rekaman langsung 490 sampel `/joint_states` saat robot melayani **`STOP_1`** secara *goal-coordinated* (lengan kiri `T02`, $H = 1{,}0\text{ m}$, bersamaan dengan lengan kanan `T01`, $H = 0{,}8\text{ m}$) ditampilkan pada **Gambar 9**. Pada panel (a), ketiga engsel lengan kiri bergerak melewati ***Deploy* (`0,70 s`) → Siram (`3,80 s`) → *Stow* (`0,60 s`)** dengan profil 4-langkah diskrit (`4 × 0,20 s`), lalu mengunci tepat pada referensi IK ($\theta_1 = +9{,}80^\circ$, $\theta_2 = -85{,}76^\circ$, $\theta_w = +75{,}96^\circ$). Panel (b) memperlihatkan galat ujung *nozzle* kedua lengan stabil jauh di bawah batas `3,0 cm` (rata-rata *steady*: kiri `0,58 cm`, kanan `0,55 cm`).
+Rekaman langsung 490 sampel `/joint_states` saat robot melayani **`STOP_1`** secara paralel (lengan kiri `T02`, $H = 1{,}0\text{ m}$, bersamaan dengan lengan kanan `T01`, $H = 0{,}8\text{ m}$) ditampilkan pada **Gambar 9**. Pada panel (a), ketiga engsel lengan kiri bergerak melewati ***Deploy* (`0,70 s`) → Siram (`3,80 s`) → *Stow* (`0,60 s`)** dengan profil 4-langkah diskrit (`4 × 0,20 s`), lalu mengunci tepat pada referensi IK ($\theta_1 = +9{,}80^\circ$, $\theta_2 = -85{,}76^\circ$, $\theta_w = +75{,}96^\circ$). Panel (b) memperlihatkan galat ujung *nozzle* kedua lengan stabil jauh di bawah batas `3,0 cm` (rata-rata *steady*: kiri `0,58 cm`, kanan `0,55 cm`).
 
 ![Gambar 9. Respons sudut sendi aktual (/joint_states) di Gazebo 11 pada STOP_1: (a) sudut θ₁ bahu, θ₂ siku, dan θw wrist lengan kiri (T02, H = 1,0 m), serta (b) galat posisi ujung nozzle kedua lengan terhadap batas 3,0 cm.](Gambar_Respons_Sendi_DualArm.png)
 
@@ -236,7 +238,7 @@ Seluruh 56 sampel jauh dari singularitas ($w \ge 0{,}1716$). Nilai $w$ tertinggi
 
 ### D. Dosis VRI, Siklus Tangki, dan Validasi Stres/Unit
 
-Pada `5row_dynamic` (**Gambar 11**), dosis aktual seluruhnya di bawah $15\text{ L}$ (maks $14{,}49\text{ L}$). Rata-rata galat dosis lebih kecil pada pohon bervolume besar ($0{,}96\%$ di $1{,}2\text{ m}$ vs $1{,}86\%$ di $0{,}8\text{ m}$) karena ekor penutupan katup $20\text{ Hz}$ relatif konstan. Dua siklus *refill* menjaga sisa tangki $\ge 1{,}6\text{ L}$. Ringkasan kepatuhan target, uji stres (`C1–C6`), *edge-case* (`E1–E3`), dan uji unit disajikan pada **Tabel VIII**.
+Pada `5row_dynamic` (**Gambar 11**), dosis aktual seluruhnya di bawah $15\text{ L}$ (maks $14{,}49\text{ L}$). Rata-rata galat dosis lebih kecil pada pohon bervolume besar ($0{,}96\%$ di $1{,}2\text{ m}$ vs $1{,}86\%$ di $0{,}8\text{ m}$) karena ekor penutupan katup $20\text{ Hz}$ relatif konstan. Dua siklus *refill* menjaga sisa tangki $\ge 1{,}6\text{ L}$. Ringkasan kepatuhan target, uji stres (`C1–C6`), *edge-case* (`E1–E3`), dan uji unit dirangkum pada **Tabel VIII**.
 
 ![Gambar 11. Perbandingan dosis VRI target vs aktual (kiri) dan profil volume tangki 60 L (kanan) pada 5row_dynamic.](ros2_ws/src/dual_arm_orchard/results/scenarios/5row_dynamic/fig_4_vri_water_tank_cycle.png)
 
@@ -258,15 +260,15 @@ Pada `5row_dynamic` (**Gambar 11**), dosis aktual seluruhnya di bawah $15\text{ 
 
 ### E. Keterbatasan dan Pengembangan Lanjutan
 
-Empat aspek masih dapat disempurnakan: (1) pemanggilan ulang A\* dari awal saat *replan* dapat diganti **D\* Lite** untuk efisiensi peta besar; (2) kombinasi A\* dengan graf **Voronoi** memberi jarak aman koridor lebih lega; (3) profil gerak engsel 4-langkah pada **Gambar 9(a)** dapat ditingkatkan ke **polinomial kuintik** agar kecepatan dan percepatan awal/akhir servo bernilai nol; dan (4) kontroler proporsional *differential drive* dapat ditingkatkan ke **PID**, diikuti frekuensi katup di atas $20\text{ Hz}$ guna menekan ekor $+0{,}29\text{ L}$ pada `T11` serta uji prototipe fisik.
+Empat aspek masih dapat disempurnakan: (1) pemanggilan ulang A\* dari awal saat *replan* bisa diganti **D\* Lite** agar lebih hemat di peta besar; (2) kombinasi A\* dengan graf **Voronoi** memberi jarak aman koridor lebih lega; (3) profil gerak engsel 4-langkah pada **Gambar 9(a)** bisa ditingkatkan ke **polinomial kuintik** agar gerak awal dan akhir servo lebih halus; dan (4) kendali proporsional *differential drive* bisa ditingkatkan ke **PID**, diikuti frekuensi katup di atas $20\text{ Hz}$ untuk menekan ekor $+0{,}29\text{ L}$ pada `T11` serta uji prototipe fisik.
 
 ---
 
 ## IV. KESIMPULAN
 
-Simulasi fisika penuh Dual-Arm Mobile Robot berarsitektur *hybrid* di ROS 2 Humble dan Gazebo 11 telah dirancang, dimodelkan, dan divalidasi pada empat skenario (`3row`, `5row_full`, `5row_selective`, `5row_dynamic`). Perpaduan Global Capacitated A\* (DP eksak + *soft centering cost*), persepsi LiDAR 2D (`/scan`) dengan filter tepi jalan dan rem darurat `RECOVER_BACK`, visualisasi jalur `path_visualizer.py`, serta sepasang lengan 2-DoF ber-*leveling wrist* tersinkron `/joint_states` menyelesaikan seluruh misi secara otonom (*exit code* 0) tanpa tabrakan.
+Simulasi fisika penuh Dual-Arm Mobile Robot berarsitektur *hybrid* di ROS 2 Humble dan Gazebo 11 telah dirancang dan diuji pada empat skenario (`3row`, `5row_full`, `5row_selective`, `5row_dynamic`). Perpaduan Global Capacitated A\*, sensor LiDAR 2D (`/scan`) dengan filter tepi jalan dan rem darurat, visualisasi pita jalur, serta dua lengan 2-DoF ber-*leveling wrist* tersinkron `/joint_states` berhasil menyelesaikan seluruh misi tanpa tabrakan.
 
-Hasil pengujian menunjukkan jarak tempuh turun $32{,}66\%\text{--}42{,}98\%$ dibanding *naive fixed sweep* (DP hemat $9{,}26\%$ di `3row`), node A\* berkurang $49{,}65\%\text{--}62{,}96\%$ dibanding Dijkstra (maks $1{,}92\text{ ms}$), dan 4 *live replan* tuntas rata-rata $0{,}48\text{ ms}$ (hemat $50{,}64\%$ node). Pada 56 observasi pohon, galat *nozzle* maks $0{,}89\text{ cm}$ (*wrist tilt* $0{,}00^\circ$), *manipulability* hingga $0{,}2020$, jarak kering batang min $34{,}8\text{ cm}$, galat dosis maks $3{,}16\%$, laju statis $20{,}24\text{--}22{,}95\text{ s/pohon}$, serta uji stres (`C1–C6`), *edge-case* (`E1–E3`), dan seluruh 15 uji unit lulus. Pengembangan berikutnya difokuskan pada polinomial kuintik, D\* Lite, Voronoi, PID, dan prototipe fisik; kode sumber lengkap tersedia pada repositori tim [18].
+Navigasi A\* menghemat jarak $32{,}66\%\text{--}42{,}98\%$ dibanding *naive fixed sweep* (DP hemat $9{,}26\%$ di `3row`), mengurangi node ekspansi $49{,}65\%\text{--}62{,}96\%$ dibanding Dijkstra (maks $1{,}92\text{ ms}$), dan menjalankan 4 *live replan* rata-rata $0{,}48\text{ ms}$ (hemat $50{,}64\%$ node). Pada 56 observasi pohon, galat *nozzle* maks $0{,}89\text{ cm}$ (*wrist tilt* $0{,}00^\circ$), *manipulability* hingga $0{,}2020$, jarak kering batang min $34{,}8\text{ cm}$, galat dosis maks $3{,}16\%$, laju statis $20{,}24\text{--}22{,}95\text{ s/pohon}$, serta uji stres (`C1–C6`), *edge-case* (`E1–E3`), dan 15/15 uji unit lulus. Pengembangan berikutnya difokuskan pada polinomial kuintik, D\* Lite, Voronoi, PID, dan prototipe fisik; kode sumber tersedia pada repositori tim [18].
 
 ---
 
