@@ -71,23 +71,13 @@ Paket `dual_arm_orchard` dijalankan pada Gazebo 11 [17] (`real_time_update_rate 
 
 ### C. Navigasi Global Capacitated A\*, *Centering*, dan Persepsi LiDAR 2D
 
-Robot memakai penggerak *differential drive* tiga fase (`ROTATE_TO_WP → DRIVE_STRAIGHT → ALIGN_GOAL_YAW`) dengan toleransi henti posisi $< 1{,}5\text{ cm}$ (atau $< 3{,}5\text{ cm}$ *along-track*) dan sudut $< 0{,}012\text{ rad}$ ($0{,}69^\circ$). Setiap rintangan persegi panjang statis $B_j$ diinflasi menjadi *C-space* [1], [2] memakai jarak Euclidean eksak:
+Robot memakai penggerak *differential drive* tiga fase (`ROTATE_TO_WP → DRIVE_STRAIGHT → ALIGN_GOAL_YAW`) dengan toleransi henti posisi $< 1{,}5\text{ cm}$ (atau $< 3{,}5\text{ cm}$ *along-track*) dan sudut $< 0{,}012\text{ rad}$ ($0{,}69^\circ$). Setiap rintangan persegi panjang statis diinflasi menjadi *C-space* sebesar $0{,}30\text{ m}$ [1], [2]. Rute statis dihitung pada grid ortogonal 4-arah memakai algoritma A\* [13] dengan heuristik Manhattan:
 
-$$d_{\text{rect}}(\mathbf{p}, B_j) \le r_{\text{inf}}, \qquad r_{\text{inf}} = 0{,}30\text{ m} \tag{1}$$
+$$f(n) = g(n) + h(n), \qquad h(n) = |c_n - c_g| + |r_n - r_g| \tag{1}$$
 
-Rute statis dihitung pada grid ortogonal 4-arah memakai algoritma A\* [13] dengan heuristik Manhattan serta biaya tambahan di tepi jalur (*soft centering cost* berbasis jarak Chebyshev $d_\infty$) agar robot tetap berjalan di tengah lorong selebar $1{,}26\text{ m}$ [1]:
+Agar robot tetap berjalan di tengah lorong selebar $1{,}26\text{ m}$ [1], diterapkan biaya tambahan lembut (*soft centering cost*) pada sel tepi sebesar $0{,}80$ (jarak 1 sel dari rintangan) dan $0{,}25$ (jarak 2 sel). Efisiensi A\* dibandingkan terhadap Dijkstra ($h(n) = 0$) dengan *tie-breaking* ke nilai $g$ terbesar. Penjadwalan multi-pohon dan isi ulang tangki $60\text{ L}$ memakai *Dynamic Programming* (DP) eksak saat jumlah titik henti $n \le 12$ (termasuk *refill* awal saat $k = 0$) dan beralih ke *greedy nearest-neighbor* bila $n > 12$ [7].
 
-$$f(n) = g(n) + h(n), \qquad h(n) = |c_n - c_g| + |r_n - r_g| \tag{2}$$
-
-$$g(n') = g(n) + 1 + c_{\text{soft}}(n'), \quad c_{\text{soft}} = \begin{cases} 0{,}80, & d_\infty = 1 \\ 0{,}25, & d_\infty = 2 \\ 0, & d_\infty \ge 3 \end{cases} \tag{3}$$
-
-Efisiensi A\* dibandingkan terhadap Dijkstra ($h(n) = 0$) dengan *tie-breaking* ke nilai $g$ terbesar. Penjadwalan multi-pohon dan isi ulang tangki $60\text{ L}$ memakai *Dynamic Programming* (DP) eksak saat jumlah titik henti $n \le 12$ (termasuk *refill* awal saat $k = 0$) dan beralih ke *greedy nearest-neighbor* bila $n > 12$ [7].
-
-Untuk rintangan dinamis, node navigasi hanya berlangganan `/scan` (rentang $0{,}22\text{--}3{,}10\text{ m}$, $|\theta| \le 1{,}35\text{ rad}$, di luar sasis depan $0{,}46\text{ m}$). Setiap titik pantulan $\mathbf{p}_{\text{hit}}$ disaring oleh `is_on_detectable_road` agar peti tepi jalan terdeteksi tanpa memicu *false positive* dinding statis:
-
-$$\min_j\; d_{\text{rect}}(\mathbf{p}_{\text{hit}}, B_j) \ge m_{\text{stat}}, \qquad m_{\text{stat}} = 0{,}14\text{ m} \tag{4}$$
-
-Pantulan dekat ($< 0{,}85\text{ m}$) langsung ditandai pada 1 deteksi, sementara jarak jauh memakai filter 3 deteksi dengan inflasi $0{,}52\text{ m}$ dan proteksi sel robot (`protect_cell`). Bila jarak depan $< 0{,}65\text{ m}$, robot melakukan rem darurat lalu mundur `RECOVER_BACK` sejauh $0{,}40\text{ m}$ sebelum menghitung ulang rute A\* (batas $3\times$ gagal sebelum `FAILED`).
+Untuk rintangan dinamis, node navigasi hanya berlangganan `/scan` (rentang $0{,}22\text{--}3{,}10\text{ m}$, $|\theta| \le 1{,}35\text{ rad}$, di luar sasis depan $0{,}46\text{ m}$). Setiap titik pantulan disaring oleh `is_on_detectable_road` pada jarak $\ge 0{,}14\text{ m}$ dari seluruh objek statis agar peti tepi jalan terdeteksi tanpa memicu *false positive* dinding. Pantulan dekat ($< 0{,}85\text{ m}$) langsung ditandai pada 1 deteksi, sementara jarak jauh memakai filter 3 deteksi dengan inflasi $0{,}52\text{ m}$ dan proteksi sel robot (`protect_cell`). Bila jarak depan $< 0{,}65\text{ m}$, robot melakukan rem darurat lalu mundur `RECOVER_BACK` sejauh $0{,}40\text{ m}$ sebelum menghitung ulang rute A\* (batas $3\times$ gagal sebelum `FAILED`).
 
 ### D. Kontrol *Dual-Arm* 2-DoF, *Leveling Wrist*, dan Manipulabilitas
 
@@ -103,23 +93,19 @@ Skema kinematika lengan planar 2-DoF ber-*leveling wrist* [3], [11], [12] diperl
 | `*_elbow_joint` | $+X$ | $[-2{,}80;\; +2{,}80]$ | $3{,}0\text{ rad/s}$ | $+2{,}780$ |
 | `*_nozzle_joint` | $+X$ | $[-3{,}14;\; +3{,}14]$ | $4{,}0\text{ rad/s}$ | $+2{,}003$ |
 
-Pada bidang bahu $(r, \Delta z)$ dengan $r = y_{\text{tgt}} - y_s$ dan $\Delta z = z_n - z_s$ ($L_1 = L_2 = 0{,}45\text{ m}$), *forward kinematics* (FK) dan *inverse kinematics* (IK) siku-atas (*elbow-up*, $\theta_2 < 0$) dihitung lewat (5)–(7) [1], [14], [15]:
+Pada bidang bahu $(r, \Delta z)$ dengan $r = y_{\text{tgt}} - y_s$ dan $\Delta z = z_n - z_s$ ($L_1 = L_2 = 0{,}45\text{ m}$), *forward kinematics* (FK) dan *inverse kinematics* (IK) siku-atas (*elbow-up*, $\theta_2 < 0$) dihitung lewat (2)–(4) [1], [14], [15]:
 
-$$\begin{aligned} r &= L_1\cos\theta_1 + L_2\cos(\theta_1 + \theta_2) \\ \Delta z &= L_1\sin\theta_1 + L_2\sin(\theta_1 + \theta_2) \end{aligned} \tag{5}$$
+$$\begin{aligned} r &= L_1\cos\theta_1 + L_2\cos(\theta_1 + \theta_2) \\ \Delta z &= L_1\sin\theta_1 + L_2\sin(\theta_1 + \theta_2) \end{aligned} \tag{2}$$
 
-$$\cos\theta_2 = \frac{r^2 + \Delta z^2 - L_1^2 - L_2^2}{2 L_1 L_2}, \qquad \theta_2 = -\arccos(\cos\theta_2) \tag{6}$$
+$$\cos\theta_2 = \frac{r^2 + \Delta z^2 - L_1^2 - L_2^2}{2 L_1 L_2}, \qquad \theta_2 = -\arccos(\cos\theta_2) \tag{3}$$
 
-$$\theta_1 = \operatorname{atan2}(\Delta z, r) - \operatorname{atan2}(L_2\sin\theta_2,\; L_1 + L_2\cos\theta_2) \tag{7}$$
+$$\theta_1 = \operatorname{atan2}(\Delta z, r) - \operatorname{atan2}(L_2\sin\theta_2,\; L_1 + L_2\cos\theta_2) \tag{4}$$
 
-Sudut pergelangan *leveling* diatur lewat (8) agar ujung *nozzle* selalu tegak lurus ke bawah ($-Z$, kemiringan $0^\circ$):
+Sudut pergelangan *leveling* diatur lewat (5) agar ujung *nozzle* selalu tegak lurus ke bawah ($-Z$, kemiringan $0^\circ$):
 
-$$\theta_w = \operatorname{atan2}\!\big(\sin(-\theta_1 - \theta_2),\; \cos(-\theta_1 - \theta_2)\big) \tag{8}$$
+$$\theta_w = \operatorname{wrap}(-\theta_1 - \theta_2) \tag{5}$$
 
-Indeks *manipulability* Jacobian [14], [15] (9) dan jarak kering aman batang ($r_{\text{batang}} = 0{,}08\text{ m}$, kerucut $60^\circ$) (10) dihitung dengan:
-
-$$w = |\det \mathbf{J}| = L_1 L_2 |\sin\theta_2| \tag{9}$$
-
-$$d_{\text{kering}} = \|\mathbf{p}_{\text{nozzle}} - \mathbf{p}_{\text{batang}}\|_2 - r_{\text{batang}} - z_n\tan 30^\circ \tag{10}$$
+Indeks *manipulability* planar dihitung dengan $w = L_1 L_2 |\sin\theta_2|$ [14], [15] (puncak teoretis $0{,}2025$ pada $\theta_2 = -90^\circ$), sedangkan jarak kering aman batang ($d_{\text{kering}}$) diperoleh dari jarak horizontal *nozzle* ke sumbu batang dikurangi radius batang ($0{,}08\text{ m}$) dan jari-jari kerucut semprot $60^\circ$ ($z_n \tan 30^\circ$).
 
 Node `dual_arm_ik.py` menggerakkan kedua lengan secara paralel lewat trajektori delta $4 \times 0{,}20\text{ s} = 0{,}80\text{ s}$ pada `gazebo_ros_joint_pose_trajectory`, lalu menunggu `/joint_states` aktual menetap ($\le 0{,}020\text{ rad}$ bahu/siku; $\le 0{,}050\text{ rad}$ *wrist*) sebelum `SPRAYING`. Saat berpindah, lengan dilipat *non-crossing stow* (celah ujung $18{,}65\text{ cm}$, $\ge 5\text{ cm}$ di atas tangki).
 
@@ -129,11 +115,11 @@ Urutan misi diatur FSM berbasis `/clock` (**Gambar 4**) [1], diawali *startup ha
 
 ![Gambar 4. Diagram alir operasional (FSM) Dual-Arm Mobile Robot.](Gambar_2_Flowchart_Sistem.png)
 
-Kebutuhan air tiap pohon ($w_r = 0{,}35\text{ m}$, $Z_r = 0{,}25\text{ m}$, $\theta_{\text{tgt}} = 32{,}0\%$, $\eta = 0{,}90$) dihitung lewat (11), serta galat posisi ($e_p$) dan dosis ($e_V$) dievaluasi lewat (12):
+Kebutuhan air tiap pohon ($w_r = 0{,}35\text{ m}$, $Z_r = 0{,}25\text{ m}$, $\theta_{\text{tgt}} = 32{,}0\%$, $\eta = 0{,}90$) dihitung lewat (6):
 
-$$\begin{aligned} A_{\text{root}} &= 2\pi R_{\text{akar}} w_r \\ d_{\text{def}} &= \max\!\left(0,\; \frac{\theta_{\text{tgt}} - \theta_{\text{curr}}}{100}\, Z_r \cdot 1000\right) \\ V_{\text{req}} &= \frac{A_{\text{root}} \cdot d_{\text{def}}}{\eta} \end{aligned} \tag{11}$$
+$$\begin{aligned} A_{\text{root}} &= 2\pi R_{\text{akar}} w_r \\ d_{\text{def}} &= \max\!\left(0,\; \frac{\theta_{\text{tgt}} - \theta_{\text{curr}}}{100}\, Z_r \cdot 1000\right) \\ V_{\text{req}} &= \frac{A_{\text{root}} \cdot d_{\text{def}}}{\eta} \end{aligned} \tag{6}$$
 
-$$\begin{aligned} e_p &= \|\mathbf{p}_{\text{nozzle,akt}} - \mathbf{p}_{\text{tgt}}\|_2 \\ e_V &= \frac{|V_{\text{akt}} - V_{\text{req}}|}{V_{\text{req}}} \times 100\% \end{aligned} \tag{12}$$
+Akurasi sistem dievaluasi melalui jarak Euclidean ujung *nozzle* aktual terhadap target ($e_p$) serta persentase selisih volume air aktual terhadap target ($e_V$).
 
 Empat skenario dijalankan *end-to-end* di Gazebo 11: `3row` (3 koridor, 12 kering), `5row_full` (5 koridor + *cross-aisle*, 20 kering), `5row_selective` (12 kering, 8 `SKIP`: `T03, T04, T05, T09, T10, T12, T17, T18`), dan `5row_dynamic` (ditambah peti `dyn_obs_2` dan `dyn_obs_1`). Peluncuran memakai `ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=5row_dynamic rviz:=true show_paths:=true` (atau `orchard_rviz.launch.py` untuk mode kinematik ringan).
 
