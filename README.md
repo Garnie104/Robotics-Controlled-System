@@ -106,9 +106,10 @@ ros2 launch dual_arm_orchard orchard_rviz.launch.py scenario:=5row_dynamic
 * **Topik Resmi:** *Shortest Path Implementation on Robotic*
 * **Judul Proyek:** Perancangan dan Simulasi 3D *Dual-Arm Mobile Robot* Berbasis ROS 2 untuk Navigasi A\* Adaptif dan Penyiraman Presisi pada Perkebunan Jeruk Limau
 * **Dokumen Utama:**
-  * [Laporan_Akhir_Paper_Tubes.md](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.md) ([.docx](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.docx) | [.pdf](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.pdf))
-  * [Gambar_1_Arsitektur_Sistem.png](Tubes%20Robot/Gambar_1_Arsitektur_Sistem.png) ([.drawio](Tubes%20Robot/Gambar_1_Arsitektur_Sistem.drawio))
-  * [Gambar_2_Flowchart_Sistem.png](Tubes%20Robot/Gambar_2_Flowchart_Sistem.png) ([.drawio](Tubes%20Robot/Gambar_2_Flowchart_Sistem.drawio))
+  * [Laporan_Akhir_Paper_Tubes_v2.md](Tubes%20Robot/Laporan_Akhir_Paper_Tubes_v2.md) ([.docx](Tubes%20Robot/Laporan_Akhir_Paper_Tubes_v2.docx) | [.pdf](Tubes%20Robot/Laporan_Akhir_Paper_Tubes_v2.pdf)) — **versi lengkap terbaru (5 halaman IEEE)** dengan Abstrak ID+EN, Rumusan Masalah, Tinjauan Pustaka, 15 persamaan matematis OMML bernomor `(1)–(15)`, 9 tabel *booktabs* (`TABEL I–IX`), uji stres/edge-case/unit, serta gambar kinematika & respons sendi aktual (`/joint_states`).
+  * [Laporan_Akhir_Paper_Tubes.md](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.md) ([.docx](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.docx) | [.pdf](Tubes%20Robot/Laporan_Akhir_Paper_Tubes.pdf)) — *versi sebelumnya tetap disimpan utuh*.
+  * [Gambar_1_Arsitektur_Sistem.png](Tubes%20Robot/Gambar_1_Arsitektur_Sistem.png) ([.drawio](Tubes%20Robot/Gambar_1_Arsitektur_Sistem.drawio)), [Gambar_2_Flowchart_Sistem.png](Tubes%20Robot/Gambar_2_Flowchart_Sistem.png) ([.drawio](Tubes%20Robot/Gambar_2_Flowchart_Sistem.drawio)), [Gambar_3_Simulasi_Gazebo_3D.png](Tubes%20Robot/Gambar_3_Simulasi_Gazebo_3D.png)
+  * [Gambar_Geometri_DualArm_2DoF.png](Tubes%20Robot/Gambar_Geometri_DualArm_2DoF.png) & [Gambar_Respons_Sendi_DualArm.png](Tubes%20Robot/Gambar_Respons_Sendi_DualArm.png) *(gaya LaTeX TikZ/PGFPlots, 400 DPI)*
   * [SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md](Dokumentasi_Proyek/SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md), [PANDUAN_IMPLEMENTASI_SIMULASI_ROS.md](Dokumentasi_Proyek/PANDUAN_IMPLEMENTASI_SIMULASI_ROS.md), [RINGKASAN_TRANSISI_DAN_HANDOFF.md](Dokumentasi_Proyek/RINGKASAN_TRANSISI_DAN_HANDOFF.md)
 
 #### Ringkasan Hasil Uji Terverifikasi di Gazebo 11 Physics (`RTF = 1,00×`)

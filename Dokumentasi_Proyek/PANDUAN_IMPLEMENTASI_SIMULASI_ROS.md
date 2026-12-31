@@ -2,7 +2,7 @@
 
 Panduan ini disusun sebagai acuan praktis untuk rekan tim yang baru melakukan `git pull` guna menjalankan *build*, uji cepat, dan simulasi 3D **Dual-Arm Mobile Robot** (`dual_arm_orchard`) pada **ROS 2 Humble + Gazebo 11 + RViz2**.
 
-> **Baca juga konteks keputusan proyek:** [RINGKASAN_TRANSISI_DAN_HANDOFF.md](RINGKASAN_TRANSISI_DAN_HANDOFF.md) dan spesifikasi angka lengkap di [SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md](SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md).  
+> **Baca juga konteks keputusan proyek:** [RINGKASAN_TRANSISI_DAN_HANDOFF.md](RINGKASAN_TRANSISI_DAN_HANDOFF.md) dan spesifikasi angka lengkap di [SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md](SPESIFIKASI_DAN_PERHITUNGAN_SIMULASI.md).
 > **Prinsip desain:** Tetap ringan & fokus pada *path planning* serta *dual-arm IK* (**tanpa** kamera/OpenCV/ArUco/SLAM, **tanpa** simulasi fluida air fisik). Persepsi rintangan dinamis menggunakan **LiDAR 2D (`/scan`)**.
 
 ---
@@ -63,6 +63,7 @@ Tubes Robot/ros2_ws/src/dual_arm_orchard/
 ## 4. Perintah Build, Uji Cepat, dan Menjalankan Simulasi (WSL2)
 
 ### A. Build Workspace
+
 ```bash
 source /opt/ros/humble/setup.bash
 cd "/mnt/c/Users/daffa/Documents/TUBES robot/Tubes Robot/ros2_ws"
@@ -71,12 +72,15 @@ source install/setup.bash
 ```
 
 ### B. Jalankan Uji Unit Otomatis (~1 detik)
+
 ```bash
 python3 -m unittest discover -s "/mnt/c/Users/daffa/Documents/TUBES robot/Tubes Robot/ros2_ws/src/dual_arm_orchard/test" -v
 ```
+
 *(Bisa juga dijalankan memakai `pytest` jika terpasang.)*
 
 ### C. Jalankan 4 Skenario di Gazebo 11 / RViz2
+
 ```bash
 # 1) Arena 5 koridor + rintangan dinamis (Gazebo 11 + RViz2 berdampingan)
 ros2 launch dual_arm_orchard orchard_gazebo.launch.py scenario:=5row_dynamic rviz:=true
@@ -96,15 +100,16 @@ ros2 launch dual_arm_orchard orchard_rviz.launch.py scenario:=5row_selective
 
 Seluruh hasil uji *end-to-end* **Gazebo 11** (`avg_rtf = 0,997×–0,998×`, `0` tabrakan, `exit code = 0`) tersimpan di `Tubes Robot/ros2_ws/src/dual_arm_orchard/results/scenarios/`:
 
-| Skenario | Koridor / Pohon | Waktu (s/Pohon) | Hemat vs Naive | A\* vs Dij. Node | Replan | IK Maks (cm) | Wrist (°) |
-| :--- | :---: | ---: | ---: | ---: | :---: | ---: | ---: |
-| `3row` | 3 / 12 | 20,28 | 36,07% (`-9,26%` vs local) | -49,65% | 0 | 0,84 | 0,00° |
-| `5row_full` | 5 / 20 | 20,24 | 38,23% | -59,74% | 0 | 0,89 | 0,00° |
-| `5row_selective` | 5 / 12 dry, 8 skip | 22,95 | **42,98%** | **-62,96%** | 0 | 0,75 | 0,00° |
-| `5row_dynamic` | 5 / 12 dry, 2 peti | 26,09 (detour) | 32,66% | **-62,96%** | 4 (0,48 ms) | 0,75 | 0,00° |
+| Skenario           |  Koridor / Pohon  | Waktu (s/Pohon) |               Hemat vs Naive |  A\* vs Dij. Node |   Replan   | IK Maks (cm) | Wrist (°) |
+| :----------------- | :----------------: | --------------: | ---------------------------: | ----------------: | :---------: | -----------: | ---------: |
+| `3row`           |       3 / 12       |           20,28 | 36,07% (`-9,26%` vs local) |           -49,65% |      0      |         0,84 |     0,00° |
+| `5row_full`      |       5 / 20       |           20,24 |                       38,23% |           -59,74% |      0      |         0,89 |     0,00° |
+| `5row_selective` | 5 / 12 dry, 8 skip |           22,95 |             **42,98%** | **-62,96%** |      0      |         0,75 |     0,00° |
+| `5row_dynamic`   | 5 / 12 dry, 2 peti |  26,09 (detour) |                       32,66% | **-62,96%** | 4 (0,48 ms) |         0,75 |     0,00° |
 
 ---
 
 ## 6. Sisa Pekerjaan Tim (Menjelang Presentasi)
+
 1. Merekam video demo cadangan (30–60 detik) skenario `5row_dynamic` di Gazebo 11 + RViz2.
 2. Menyusun **slide PPT presentasi** ringkas berdasarkan `Tubes Robot/Laporan_Akhir_Paper_Tubes.pdf` (jangan menampilkan dokumen paper penuh terus-menerus saat presentasi).
