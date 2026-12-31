@@ -234,7 +234,7 @@ Sinkronisasi `/joint_states` dan *leveling wrist* menjaga galat *nozzle* `5row_d
 | 1,0 m | 19 | +9,28 s/d +10,62 | −90,45 s/d −83,28 | **0,2020 (0,2011)** | 0,58 / 0,89 | **0,00°** | 43,5 / 45,6 cm | 11,97–13,77 | 1,66% / 2,71% |
 | 1,2 m | 16 | +16,68 s/d +16,79 | −108,35 s/d −103,23 | 0,1950 (0,1922) | 0,42 / 0,69 | **0,00°** | 52,1 / 54,1 cm | 14,13–15,21 | 0,96% / 1,96% |
 
-Seluruh 56 sampel jauh dari singularitas ($w \ge 0{,}1716$). Nilai $w$ tertinggi dicapai di $H = 1{,}0\text{ m}$ ($0{,}2020$, $99{,}8\%$ puncak teoretis $0{,}2025$ karena $\theta_2 \approx -90^\circ$). Kemiringan *wrist* tetap $0{,}00^\circ$ di ketiga tinggi tajuk, sementara jarak kering batang naik dari rata-rata $36{,}8\text{ cm}$ ($0{,}8\text{ m}$) menjadi $45{,}6\text{ cm}$ ($1{,}0\text{ m}$) dan $54{,}1\text{ cm}$ ($1{,}2\text{ m}$).
+Pada seluruh 56 observasi pohon (**Tabel VII**), semua sampel jauh dari singularitas ($w \ge 0{,}1716$), dengan nilai $w$ tertinggi di $H = 1{,}0\text{ m}$ ($0{,}2020$; $99{,}8\%$ puncak teoretis $0{,}2025$ karena $\theta_2 \approx -90^\circ$). Kemiringan *wrist* tetap $0{,}00^\circ$ di ketiga tinggi tajuk, sementara jarak kering batang naik dari rata-rata $36{,}8\text{ cm}$ ($0{,}8\text{ m}$) menjadi $45{,}6\text{ cm}$ ($1{,}0\text{ m}$) dan $54{,}1\text{ cm}$ ($1{,}2\text{ m}$).
 
 ### D. Dosis VRI, Siklus Tangki, dan Validasi Stres/Unit
 
